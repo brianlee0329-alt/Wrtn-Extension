@@ -31,6 +31,10 @@
   const REGEN_TAB_VER  = 'v3'; // 버전 변경 시 구 주입 요소 자동 제거
   const REGEN_PANEL_ID = 'crk-regen-panel';
   const REGEN_ACTIVE   = 'data-crk-regen-active';
+  const LS_TAGS        = 'crk-mem-tags';           // { [chatId]: { L: { [제목]: [태그…] }, S: { … } } }  L=장기, S=단기
+  const TAG_ATTR       = 'data-crk-tags';
+  const TAG_EDITOR_ATTR = 'data-crk-tag-editor';
+  const MSG_COUNT_HINT = '※ 사용자 입력 1개, AI 출력 1개가 각각 메시지 1개로 집계됩니다. (입력+출력 1턴 = 메시지 2개)';
 
   const DEFAULT_PROMPT =
 `[MISSION: RP Memory Core Synthesizer]
@@ -277,9 +281,25 @@
   // ════════════════════════════════════════════════════════════
   //  로그 → 텍스트 변환
   // ════════════════════════════════════════════════════════════
-  function toLogText(messages, maxCount = 0) {
+  // 로그에 실제로 포함되는 메시지: 프롤로그 제외, 사용자/AI 메시지를 각각 1개로 집계 → 최근 maxCount개
+  function filterLogMessages(messages, maxCount = 0) {
     let msgs = messages.filter(m => !m.isPrologue && (m.role === 'user' || m.role === 'assistant'));
     if (maxCount > 0) msgs = msgs.slice(-maxCount);
+    return msgs;
+  }
+
+  // 로그가 몇 턴~몇 턴인지 (사용자 입력 + AI 출력 = 1턴). 전체 로그 기준 절대 턴 번호.
+  function calcTurnRange(messages, maxCount = 0) {
+    const all = filterLogMessages(messages, 0);
+    let turn = 0;
+    const turnOf = all.map(m => { if (m.role === 'user') turn++; return Math.max(turn, 1); });
+    if (!all.length || !turn) return null;
+    const from = maxCount > 0 ? Math.max(all.length - maxCount, 0) : 0;
+    return { start: turnOf[from], end: turnOf[all.length - 1] };
+  }
+
+  function toLogText(messages, maxCount = 0) {
+    const msgs = filterLogMessages(messages, maxCount);
     let turn = 0;
     return msgs.map(m => {
       if (m.role === 'user') turn++;
@@ -464,6 +484,7 @@
 
     .crk-ch-field { display:flex;flex-direction:column;gap:3px; }
     .crk-ch-lbl { font-size:11px;font-weight:700;color:#555; }
+    .crk-ch-hint { font-size:10.5px;color:#6b7280;line-height:1.45; }
     .crk-ch-ta {
       width:100%;box-sizing:border-box;
       border:1px solid #ddd;border-radius:8px;
@@ -603,6 +624,7 @@
       min: 0, value: cfg.maxMsg(), placeholder: '0 = 전체',
     });
     maxField.appendChild(maxInput);
+    maxField.appendChild(el('div', { className: 'crk-ch-hint', textContent: MSG_COUNT_HINT }));
 
     // ── 로그 소스 선택 ─────────────────────────────
     const srcField = mkField(p, '로그 소스');
@@ -698,18 +720,19 @@
         }
 
         const logText     = toLogText(msgs, maxMsgs);
+        const usedCount   = filterLogMessages(msgs, maxMsgs).length;   // 실제 요약에 쓰이는 메시지 수
         const prevTxt     = prevTa.value.trim();
         const srcLabel    = rFile.checked ? '파일 채팅 로그' : '현재 채팅 로그';
         const userContent = prevTxt
-          ? `[이전 요약본]\n${prevTxt}\n\n${'═'.repeat(50)}\n\n[${srcLabel} (${msgs.length}개 메시지)]\n${logText}`
-          : `[${srcLabel} (${msgs.length}개 메시지)]\n${logText}`;
+          ? `[이전 요약본]\n${prevTxt}\n\n${'═'.repeat(50)}\n\n[${srcLabel} (${usedCount}개 메시지)]\n${logText}`
+          : `[${srcLabel} (${usedCount}개 메시지)]\n${logText}`;
 
         status.show('✦ Gemini 요약 생성 중… (잠시 기다려 주세요)', 'info');
         const result = await callGemini(cfg.prompt(), userContent);
 
         resultTa.value = result;
         resWrap.style.display = '';
-        status.show(`✅ 완료! ${msgs.length}개 메시지 → ${result.length}자 요약`, 'ok');
+        status.show(`✅ 완료! ${usedCount}개 메시지 → ${result.length}자 요약`, 'ok');
       } catch (err) {
         status.show(`❌ ${err.message}`, 'err');
         console.error('[크랙 어사일럼]', err);
@@ -837,7 +860,8 @@
     const info = el('div', {
       className: 'crk-ch-empty',
       innerHTML: '현재 채팅방의 전체 메시지 로그를 파일로 저장합니다.<br>' +
-                 '<b>TXT</b>: 에디터로 열람·편집 가능 &nbsp;|&nbsp; <b>JSON</b>: 전체 메타데이터 보존',
+                 '<b>TXT</b>: 에디터로 열람·편집 가능 &nbsp;|&nbsp; <b>JSON</b>: 전체 메타데이터 보존<br>' +
+                 '<span style="font-size:10.5px;color:#6b7280;">※ 사용자 입력·AI 출력이 각각 메시지 1개로 집계됩니다. (프롤로그 제외)</span>',
     });
     p.appendChild(info);
 
@@ -908,7 +932,7 @@
     const mdlSel   = el('select', { className: 'crk-ch-sel' });
     ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-pro',
      'gemini-3-flash-preview', 'gemini-3.1-pro-preview', 'gemini-3.5-flash',
-     'gemini-3.6-flash', 'gemini-3.7-flash', 'gemini-3.8-flash']
+     'gemini-3.6-flash', 'gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-4-hydrogen']
       .forEach(m => {
         const opt = new Option(m, m);
         if (m === cfg.model()) opt.selected = true;
@@ -921,6 +945,7 @@
     const maxInput = el('input', { type: 'number', className: 'crk-ch-input',
       min: 0, value: cfg.maxMsg(), placeholder: '0 = 전체' });
     maxField.appendChild(maxInput);
+    maxField.appendChild(el('div', { className: 'crk-ch-hint', textContent: MSG_COUNT_HINT }));
 
     // 요약 지침
     const prmField = mkField(p, '요약 지침 (커스터마이즈 가능)');
@@ -997,8 +1022,19 @@
     return true;
   }
 
+  // '총 N개' 숫자 span – 플랫폼이 숫자 span의 클래스(text-gray-2)를 제거해도 동작하도록
+  // '총' 라벨 바로 옆 span을 우선 탐색하고, 구 클래스는 폴백으로만 사용
+  function findCountSpan(dialog) {
+    for (const sp of dialog.querySelectorAll('span')) {
+      if (sp.textContent.trim() !== '총') continue;
+      const nx = sp.nextElementSibling;
+      if (nx && /\d/.test(nx.textContent)) return nx;
+    }
+    return dialog.querySelector('span.text-gray-2');
+  }
+
   function getTotalCount(dialog) {
-    const span = dialog.querySelector('span.text-gray-2');
+    const span = findCountSpan(dialog);
     if (!span) return null;
     const m = span.textContent.match(/(\d+)/);
     return m ? parseInt(m[1], 10) : null;
@@ -1018,25 +1054,198 @@
     return items;
   }
 
+  // 반환: { total, loaded, complete }
+  //   complete: true(총 개수와 일치) / false(불일치) / null(총 개수를 읽지 못해 검증 불가)
   async function ensureAllLoaded(dialog, setLabel) {
-    const total = getTotalCount(dialog);
-    if (total === null) return;
-    const container = getScrollContainer(dialog);
-    if (!container) return;
-    let prev = -1, stuck = 0;
-    while (stuck < 5) {
-      const cur = getAccordionItems(dialog).length;
-      if (cur >= total) break;
-      if (setLabel) setLabel(`로딩 중… (${cur}/${total})`);
-      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
-      await sleep(500);
-      const after = getAccordionItems(dialog).length;
-      stuck = after === prev ? stuck + 1 : 0;
-      prev = after;
-    }
+    const total     = getTotalCount(dialog);
+    const container = getScrollContainer(dialog) || findMemoryList(dialog);
+    const count     = () => getAccordionItems(dialog).length;
+    const result    = () => ({ total, loaded: count(), complete: total === null ? null : count() === total });
+    if (!container) return result();
+
+    // 스크롤 로딩 1회전: 항목 수 증가가 maxStuck회 연속 멈추면 종료
+    const pass = async (waitMs, maxStuck) => {
+      let prev = -1, stuck = 0;
+      for (let round = 0; round < 80; round++) {                 // 무한루프 방지
+        const cur = count();
+        if (total !== null && cur >= total) break;
+        if (setLabel) setLabel(total === null ? `로딩 중… (${cur}개)` : `로딩 중… (${cur}/${total})`);
+        container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+        await sleep(waitMs);
+        const after = count();
+        stuck = after === prev ? stuck + 1 : 0;
+        prev = after;
+        if (stuck >= maxStuck) break;
+      }
+    };
+    await pass(500, total === null ? 3 : 5);
+    // 총 개수보다 적게 읽혔으면 느린 응답에 대비해 한 번 더 길게 재시도
+    if (total !== null && count() < total) await pass(1000, 4);
+
     container.scrollTo({ top: 0, behavior: 'smooth' });
     await sleep(200);
+    return result();
   }
+
+  function getMemTitle(titleBtn) {
+    const sp = titleBtn.querySelector('span.truncate') || titleBtn.querySelector('.text-left');
+    return (sp ? sp.textContent : titleBtn.textContent).trim();
+  }
+
+  // ── 메모리 태그 (플랫폼 메모리에는 태그 필드가 없으므로 localStorage에 별도 보관) ──
+  //    키: 채팅ID → 탭(L/S) → 제목.  제목이 바뀌면 태그가 분리되고, 같은 제목의 메모리는 태그를 공유한다.
+  function tagLoadAll() {
+    try {
+      const o = JSON.parse(localStorage.getItem(LS_TAGS) || '{}');
+      return o && typeof o === 'object' ? o : {};
+    } catch { return {}; }
+  }
+  function tagSaveAll(o) { try { localStorage.setItem(LS_TAGS, JSON.stringify(o)); } catch {} }
+  function tagLookup(all, chatId, tabKey, title) {
+    const t = all?.[chatId]?.[tabKey]?.[title];
+    return Array.isArray(t) ? t : [];
+  }
+  function getMemTags(chatId, tabKey, title) { return tagLookup(tagLoadAll(), chatId, tabKey, title); }
+  function setMemTags(chatId, tabKey, title, tags) {
+    if (!chatId || !title) return;
+    const all  = tagLoadAll();
+    const chat = all[chatId] || (all[chatId] = {});
+    const tab  = chat[tabKey] || (chat[tabKey] = {});
+    if (tags && tags.length) tab[title] = tags; else delete tab[title];
+    if (!Object.keys(tab).length)  delete chat[tabKey];
+    if (!Object.keys(chat).length) delete all[chatId];
+    tagSaveAll(all);
+  }
+  function parseTagInput(str) {
+    const out = [];
+    for (const t of String(str || '').split(/[,，\n]/)) {
+      const v = t.trim();
+      if (v && !out.includes(v)) out.push(v);
+    }
+    return out.slice(0, 8);
+  }
+
+  // 현재 활성 탭 → 'L'(장기) / 'S'(단기) / null(태그 미지원 탭)
+  function getActiveTabKey(dialog) {
+    const row = dialog.querySelector('div.flex.space-x-2.px-6.pb-5');
+    if (!row) return null;
+    const on = Array.from(row.querySelectorAll('button')).find(b => b.classList.contains('bg-primary'));
+    const t = on ? on.textContent.trim() : '';
+    return t === '장기 기억' ? 'L' : t === '단기 기억' ? 'S' : null;
+  }
+
+  function buildTagWrap(dialog) {
+    const w = document.createElement('span');
+    w.setAttribute(TAG_ATTR, '1');
+    w.style.cssText =
+      'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin:0 6px;' +
+      'max-width:55%;overflow:hidden;cursor:pointer;';
+    w.title = '클릭하여 태그 편집';
+    // 제목 버튼(아코디언 트리거) 안에 있으므로 클릭이 접힘/펼침으로 전달되지 않게 차단
+    w.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); openTagEditor(dialog, w); });
+    return w;
+  }
+
+  // 태그 칩을 제목 블럭 옆(메뉴 버튼 앞)에 표시. 변경이 없으면 DOM을 건드리지 않는다(관찰자 루프 방지).
+  function renderMemoryTags(dialog) {
+    const tabKey = getActiveTabKey(dialog);
+    const chatId = parsePath()?.chatId;
+    const all    = tagLoadAll();
+    for (const { titleBtn } of getAccordionItems(dialog)) {
+      let wrap = Array.from(titleBtn.children).find(c => c.hasAttribute(TAG_ATTR));
+      if (!tabKey || !chatId) { if (wrap) wrap.remove(); continue; }
+      const title = getMemTitle(titleBtn);
+      const tags  = title ? tagLookup(all, chatId, tabKey, title) : [];
+      const sig   = `${tabKey}\u0000${title}\u0000${tags.join('\u0001')}`;
+      if (wrap && wrap.dataset.sig === sig) continue;
+      if (!wrap) {
+        wrap = buildTagWrap(dialog);
+        const menuBtn = Array.from(titleBtn.children).find(c => c.tagName === 'BUTTON');
+        titleBtn.insertBefore(wrap, menuBtn || null);
+      }
+      wrap.textContent = '';
+      if (tags.length) {
+        for (const t of tags) {
+          const chip = document.createElement('span');
+          chip.textContent = t;
+          chip.style.cssText =
+            'font-size:10px;line-height:1;font-weight:600;padding:3px 7px;border-radius:9px;' +
+            'background:#eef2ff;color:#4338ca;white-space:nowrap;';
+          wrap.appendChild(chip);
+        }
+      } else {
+        const add = document.createElement('span');
+        add.textContent = '＋태그';
+        add.style.cssText =
+          'font-size:10px;line-height:1;padding:2px 6px;border-radius:9px;white-space:nowrap;' +
+          'border:1px dashed #d1d5db;color:#9ca3af;';
+        wrap.appendChild(add);
+      }
+      wrap.dataset.sig = sig;
+    }
+  }
+
+  let _tagRaf = 0;
+  function scheduleMemoryTags() {
+    if (_tagRaf) return;
+    _tagRaf = requestAnimationFrame(() => {
+      _tagRaf = 0;
+      const d = getMemoryDialog();
+      if (d) renderMemoryTags(d);
+    });
+  }
+
+  // 제목 줄 아래(h3 바로 뒤)에 인라인 편집기 – 버튼 안에 input을 두지 않기 위해 트리거 밖에 배치
+  function openTagEditor(dialog, wrap) {
+    const titleBtn = wrap.parentElement;
+    const h3       = titleBtn && titleBtn.parentElement;
+    const root     = h3 && h3.parentElement;
+    if (!root) return;
+    const prevEd = root.querySelector(`[${TAG_EDITOR_ATTR}]`);
+    if (prevEd) { prevEd.querySelector('input')?.focus(); return; }
+    const tabKey = getActiveTabKey(dialog);
+    const chatId = parsePath()?.chatId;
+    const title  = getMemTitle(titleBtn);
+    if (!tabKey || !chatId || !title) return;
+
+    const box = document.createElement('div');
+    box.setAttribute(TAG_EDITOR_ATTR, '1');
+    box.style.cssText = 'padding:2px 4px 8px 28px;';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.value = getMemTags(chatId, tabKey, title).join(', ');
+    inp.placeholder = '태그 입력 (쉼표로 구분 · 비우면 삭제) · Enter로 저장';
+    inp.style.cssText =
+      'width:100%;box-sizing:border-box;padding:5px 9px;border:1px solid #c7d2fe;border-radius:7px;' +
+      'font-size:12px;outline:none;background:#fff;';
+    let finished = false;
+    const finish = commit => {
+      if (finished) return;
+      finished = true;
+      if (commit) setMemTags(chatId, tabKey, title, parseTagInput(inp.value));
+      box.remove();
+      renderMemoryTags(dialog);
+    };
+    inp._crkCancel = () => finish(false);                 // Esc 처리용 (아래 window 캡처 리스너)
+    inp.addEventListener('keydown', e => {
+      // 한글 IME 조합 중 Enter는 조합 확정용이므로 무시
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); finish(true); }
+      e.stopPropagation();
+    });
+    inp.addEventListener('blur', () => finish(true));
+    box.appendChild(inp);
+    h3.insertAdjacentElement('afterend', box);
+    inp.focus();
+  }
+
+  // Radix Dialog는 document 캡처로 Esc를 감지해 모달을 닫는다 → window 캡처로 먼저 가로채 편집만 취소
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const t = e.target;
+    if (t && typeof t._crkCancel === 'function') {
+      e.stopImmediatePropagation(); e.preventDefault(); t._crkCancel();
+    }
+  }, true);
 
   async function readAccordionContent(titleBtn) {
     const wasOpen = titleBtn.getAttribute('aria-expanded') === 'true';
@@ -1064,39 +1273,39 @@
 
   async function collectLongTerm(dialog, setLabel) {
     await clickTabAndWait(dialog, '장기 기억');
-    await ensureAllLoaded(dialog, setLabel);
+    const info = await ensureAllLoaded(dialog, setLabel);
+    const chatId = parsePath()?.chatId;
     const items = [];
     const acc = getAccordionItems(dialog);
     for (let i = 0; i < acc.length; i++) {
       const { titleBtn } = acc[i];
-      const sp = titleBtn.querySelector('span.truncate') || titleBtn.querySelector('.text-left');
-      const title = sp ? sp.textContent.trim() : titleBtn.textContent.trim();
+      const title = getMemTitle(titleBtn);
       if (!title) continue;
       if (setLabel) setLabel(`장기 기억 읽는 중… (${i + 1}/${acc.length})`);
-      items.push({ title, content: await readAccordionContent(titleBtn) });
+      items.push({ title, content: await readAccordionContent(titleBtn), tags: getMemTags(chatId, 'L', title) });
     }
     items.reverse();
-    return items;
+    return { items, total: info.total };
   }
 
   async function collectShortTerm(dialog, setLabel) {
-    if (!await clickTabAndWait(dialog, '단기 기억')) return [];
+    if (!await clickTabAndWait(dialog, '단기 기억')) return { items: [], total: null };
     await sleep(300);
+    const chatId = parsePath()?.chatId;
     const items = [];
     let acc = getAccordionItems(dialog);
     if (acc.length) {
-      await ensureAllLoaded(dialog, setLabel);
+      const info = await ensureAllLoaded(dialog, setLabel);
       acc = getAccordionItems(dialog);
       for (let i = 0; i < acc.length; i++) {
         const { titleBtn } = acc[i];
-        const sp = titleBtn.querySelector('span.truncate') || titleBtn.querySelector('.text-left');
-        const title = sp ? sp.textContent.trim() : titleBtn.textContent.trim();
+        const title = getMemTitle(titleBtn);
         if (!title) continue;
         if (setLabel) setLabel(`단기 기억 읽는 중… (${i + 1}/${acc.length})`);
-        items.push({ title, content: await readAccordionContent(titleBtn) });
+        items.push({ title, content: await readAccordionContent(titleBtn), tags: getMemTags(chatId, 'S', title) });
       }
       items.reverse();
-      return items;
+      return { items, total: info.total };
     }
     const container = getScrollContainer(dialog);
     if (container) {
@@ -1112,30 +1321,55 @@
         items.push({ title: '단기 기억', content: container.textContent.trim() });
       items.reverse();
     }
-    return items;
+    return { items, total: getTotalCount(dialog) };
   }
 
   async function saveMemories(dialog) {
     const btn = document.getElementById(MB_SAVE);
     const set = t => { if (btn) btn.textContent = t; };
+    const unlock = () => { if (btn) { btn.disabled = false; btn.textContent = '저장'; } };
     if (btn) btn.disabled = true;
     set('읽는 중…');
-    const longTerm  = await collectLongTerm(dialog, set);
-    const shortTerm = await collectShortTerm(dialog, set);
+    const lt = await collectLongTerm(dialog, set);
+    const st = await collectShortTerm(dialog, set);
+    const longTerm = lt.items, shortTerm = st.items;
     await clickTabAndWait(dialog, '장기 기억');
     if (!longTerm.length && !shortTerm.length) {
       toast('저장할 메모리 항목이 없습니다.', 'warn');
-      if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+      unlock();
       return;
     }
+
+    // 모달이 표시하는 '총 N개' ↔ 실제 수집 개수 검증 (불일치 시 조용히 넘어가지 않음)
+    const mismatches = [], unverified = [];
+    for (const [label, got, total] of [['장기 기억', longTerm.length, lt.total], ['단기 기억', shortTerm.length, st.total]]) {
+      if (total === null) { if (got) unverified.push(label); }
+      else if (got !== total) mismatches.push(`${label}: 모달 총 ${total}개 ↔ 수집 ${got}개`);
+    }
+    if (mismatches.length) {
+      const ok = confirm(
+        '⚠️ 수집한 메모리 개수가 모달의 총 개수와 다릅니다.\n\n' +
+        mismatches.map(m => '· ' + m).join('\n') +
+        '\n\n이대로 저장하면 기존 저장본을 덮어쓰며, 누락된 항목은 포함되지 않습니다.\n그래도 저장할까요?'
+      );
+      if (!ok) {
+        toast('저장을 취소했습니다. 목록을 끝까지 스크롤한 뒤 다시 시도해 주세요.', 'warn');
+        unlock();
+        return;
+      }
+    }
+
     localStorage.setItem(MEMORY_STORAGE, JSON.stringify({
       savedAt: new Date().toISOString(), sourceUrl: location.href, longTerm, shortTerm,
     }));
-    if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+    unlock();
     const parts = [];
     if (longTerm.length)  parts.push(`장기 ${longTerm.length}개`);
     if (shortTerm.length) parts.push(`단기 ${shortTerm.length}개`);
-    toast(`${parts.join(' + ')} 저장 완료!`, 'success');
+    let msg = `${parts.join(' + ')} 저장 완료!`;
+    if (mismatches.length)  msg += ' (⚠️ 총 개수 불일치 상태로 저장됨)';
+    else if (unverified.length) msg += ` (⚠️ ${unverified.join('·')} 총 개수를 확인할 수 없어 누락 여부는 검증하지 못함)`;
+    toast(msg, mismatches.length || unverified.length ? 'warn' : 'success');
     regenSyncTabLabel(regenGetTabBtn(getMemoryDialog()));
   }
 
@@ -1170,7 +1404,7 @@
     if (loadBtnEl) loadBtnEl.disabled = true;
     let ok = 0;
     for (let i = 0; i < allItems.length; i++) {
-      const { title, content } = allItems[i];
+      const { title, content, tags } = allItems[i];
       const addBtn = getAddBtn();
       if (!addBtn) { toast(`항목 ${i + 1} 실패: [추가] 버튼 없음`, 'error'); break; }
       addBtn.click();
@@ -1197,6 +1431,7 @@
       sub.click();
       await sleep(700);
       ok++;
+      if (Array.isArray(tags) && tags.length) setMemTags(parsePath()?.chatId, 'L', title, tags);
       set(`이식 중… ${i >= longTerm.length ? '[단기→장기] ' : ''}(${ok}/${allItems.length})`);
       await sleep(200);
     }
@@ -1355,11 +1590,15 @@
         const result = await callGemini(cfg.memoryPrompt(), toLogText(allMsgs, cfg.maxMsg()));
         const slots  = parseMemorySlots(result);
         if (!slots.length) { toast('파싱 가능한 슬롯이 없습니다. 출력 형식 확인 필요.', 'warn'); return; }
+        // 슬롯별 구간은 모델 출력으로 신뢰할 수 없으므로, 재생성에 쓰인 로그의 전체 턴 범위를 모든 슬롯에 동일 태그로 부여
+        const range    = calcTurnRange(allMsgs, cfg.maxMsg());
+        const rangeTag = range ? `${range.start}턴~${range.end}턴` : '';
+        if (rangeTag) slots.forEach(sl => { sl.tags = [rangeTag]; });
         localStorage.setItem(MEMORY_STORAGE, JSON.stringify({
           savedAt: new Date().toISOString(), sourceUrl: location.href,
           longTerm: slots, shortTerm: [],
         }));
-        toast(`✅ ${slots.length}개 슬롯 재생성 완료 → [불러오기]로 이식`, 'success');
+        toast(`✅ ${slots.length}개 슬롯 재생성 완료${rangeTag ? ` (태그: ${rangeTag})` : ''} → [불러오기]로 이식`, 'success');
       } catch (e) {
         toast(`❌ ${e.message}`, 'error');
         console.error('[크랙 어사일럼] 메모리 재생성', e);
@@ -1696,7 +1935,17 @@
         regenSyncTabLabel(regenGetTabBtn(getMemoryDialog()));
       });
 
-      hdr.append(titleInput, titleCount, badge, delBtn);
+      const tagInput = document.createElement('input');
+      tagInput.type = 'text';
+      tagInput.value = Array.isArray(slot.tags) ? slot.tags.join(', ') : '';
+      tagInput.dataset.field = 'tags';
+      tagInput.placeholder = '태그';
+      tagInput.title = '태그 (쉼표로 구분) — 제목에는 포함되지 않으며, 이식하면 요약 메모리 제목 옆에 표시됩니다';
+      tagInput.style.cssText =
+        'width:92px;flex-shrink:0;border:1px solid #e0e7ff;background:#eef2ff;color:#4338ca;' +
+        'font-size:10px;font-weight:600;border-radius:8px;padding:2px 7px;outline:none;';
+
+      hdr.append(titleInput, titleCount, tagInput, badge, delBtn);
 
       // ── 내용 텍스트에어리어 ──
       const ta = document.createElement('textarea');
@@ -1721,7 +1970,8 @@
     for (const item of list.querySelectorAll('div[data-index]')) {
       const ti = item.querySelector('input[data-field="title"]');
       const ta = item.querySelector('textarea[data-field="content"]');
-      if (ti && ta) updated.push({ title: ti.value.trim(), content: ta.value });
+      const tg = item.querySelector('input[data-field="tags"]');
+      if (ti && ta) updated.push({ title: ti.value.trim(), content: ta.value, tags: parseTagInput(tg ? tg.value : '') });
     }
     const raw  = localStorage.getItem(MEMORY_STORAGE);
     const data = raw ? JSON.parse(raw) : {};
@@ -1743,7 +1993,7 @@
 
   // 검색창 삽입 위치: '총 N개 / 최신순' 헤더 행 바로 아래 (목록 컨테이너 유무와 무관)
   function getMemorySearchAnchor(dialog) {
-    const cnt = dialog.querySelector('span.text-gray-2');
+    const cnt = findCountSpan(dialog);
     const row = cnt && (cnt.closest('div.justify-between') || cnt.closest('div.h-7'));
     if (row && row.parentElement) return { el: row, pos: 'afterend' };
     const sc = findMemoryList(dialog);
@@ -1751,15 +2001,76 @@
     return null;
   }
 
-  function applyMemorySearch(dialog, kw) {
+  // ── 내용 검색 ──────────────────────────────────────────────
+  // 접힌 아코디언의 내용 영역(role="region")은 열기 전에는 DOM에 마운트되지 않으므로,
+  // 제목에 매치되지 않는 항목은 한 번 펼쳐 내용을 읽어 캐시한 뒤 필터한다.
+  const MEM_CACHE_TTL = 60000;                 // 내용 캐시 유효시간(ms) – 편집 반영용
+  const memContentCache = new Map();           // `${제목}\0${동일제목 순번}` → { t, text }
+  let memSearchToken = 0;                      // 새 검색이 시작되면 이전 검색 중단
+
+  // 목록 직계 자식을 DOM 순서대로 [{ node, titleBtn, title, key }] 로 반환
+  function getMemoryEntries(dialog) {
     const sc = findMemoryList(dialog);
-    if (!sc) return;
-    for (const item of sc.children) {
-      if (!(item instanceof Element)) continue;
-      if (!kw) { item.style.display = ''; continue; }
-      // textContent: closed accordion hidden 영역도 포함 (Radix UI hidden → DOM 남아있음)
-      item.style.display = item.textContent.toLowerCase().includes(kw) ? '' : 'none';
+    if (!sc) return [];
+    const dup = new Map(), out = [];
+    for (const node of sc.children) {
+      if (!(node instanceof Element)) continue;
+      const titleBtn = node.querySelector('h3 > button[data-radix-collection-item]');
+      const sp = titleBtn && (titleBtn.querySelector('span.truncate') || titleBtn.querySelector('.text-left'));
+      const title = (sp ? sp.textContent : (titleBtn ? titleBtn.textContent : node.textContent)).trim();
+      const n = dup.get(title) || 0; dup.set(title, n + 1);
+      out.push({ node, titleBtn, title, key: `${title}\u0000${n}` });
     }
+    return out;
+  }
+
+  function setMemSearchStatus(dialog, text, warn) {
+    const el = dialog.querySelector('#crk-mem-search-status');
+    if (!el) return;
+    el.textContent = text || '';
+    el.style.color = warn ? '#b45309' : '#6b7280';
+    el.style.display = text ? '' : 'none';
+  }
+
+  function applyMemorySearch(dialog, kw) {
+    for (const e of getMemoryEntries(dialog)) {
+      if (!kw) { e.node.style.display = ''; continue; }
+      const c = memContentCache.get(e.key);
+      // 제목 + 캐시된 내용 + 현재 펼쳐져 있는 DOM 텍스트
+      const hay = `${e.title}\n${c ? c.text : ''}\n${e.node.textContent}`.toLowerCase();
+      e.node.style.display = hay.includes(kw) ? '' : 'none';
+    }
+  }
+
+  // 반환: 끝까지 완료했으면 true, 새 검색에 밀려 중단됐으면 false
+  async function searchMemory(dialog, kw) {
+    const token = ++memSearchToken;
+    if (!kw) { applyMemorySearch(dialog, ''); return true; }
+    const info = await ensureAllLoaded(dialog, null);
+    if (token !== memSearchToken) return false;
+
+    const todo = getMemoryEntries(dialog).filter(e => {
+      if (!e.titleBtn) return false;
+      if (e.title.toLowerCase().includes(kw)) return false;      // 제목 매치 → 내용 읽기 불필요
+      const c = memContentCache.get(e.key);
+      return !(c && Date.now() - c.t < MEM_CACHE_TTL);
+    });
+    for (let i = 0; i < todo.length; i++) {
+      if (token !== memSearchToken) return false;
+      setMemSearchStatus(dialog, `내용 읽는 중… (${i + 1}/${todo.length})`);
+      const text = await readAccordionContent(todo[i].titleBtn);
+      memContentCache.set(todo[i].key, { t: Date.now(), text });
+    }
+    if (token !== memSearchToken) return false;
+    applyMemorySearch(dialog, kw);
+    // 총 개수 ↔ 실제 로드 개수 검증 결과 (불일치/검증 불가는 조용히 넘어가지 않고 표시)
+    if (info.complete === false)
+      setMemSearchStatus(dialog, `⚠️ 총 ${info.total}개 중 ${info.loaded}개만 불러와 검색했습니다 (목록이 끝까지 로딩되지 않음)`, true);
+    else if (info.complete === null)
+      setMemSearchStatus(dialog, '⚠️ 총 개수를 확인할 수 없어 전체 항목이 검색되었는지 검증하지 못했습니다', true);
+    else
+      setMemSearchStatus(dialog, '');
+    return true;
   }
 
   function injectMemorySearch(dialog) {
@@ -1787,17 +2098,28 @@
     inp.addEventListener('input', () => {
       clearTimeout(timer);
       const kw = inp.value.trim().toLowerCase();
-      if (!kw) { applyMemorySearch(dialog, ''); return; }
-      // 미로드 항목 가상스크롤 대비 – 400ms 후 ensureAllLoaded 실행
+      if (!kw) {
+        memSearchToken++;                       // 진행 중인 검색 중단
+        setMemSearchStatus(dialog, '');
+        inp.style.borderColor = (inp === document.activeElement) ? '#3b82f6' : '#e5e7eb';
+        applyMemorySearch(dialog, '');
+        return;
+      }
+      // 미로드 항목 + 접힌 항목 내용 읽기 대비 – 400ms 디바운스 후 검색
       inp.style.borderColor = '#f59e0b';
       timer = setTimeout(async () => {
-        await ensureAllLoaded(dialog, null);
-        applyMemorySearch(dialog, kw);
+        const done = await searchMemory(dialog, kw);
+        if (!done) return;                      // 더 새로운 검색이 UI를 이어받음
         inp.style.borderColor = (inp === document.activeElement) ? '#3b82f6' : '#e5e7eb';
       }, 400);
     });
 
+    const status = document.createElement('div');
+    status.id = 'crk-mem-search-status';
+    status.style.cssText = 'display:none;font-size:11px;color:#6b7280;padding:3px 2px 0;';
+
     wrap.appendChild(inp);
+    wrap.appendChild(status);
     anchor.el.insertAdjacentElement(anchor.pos, wrap);
 
     // 탭 전환 시 재검색 적용 (pills 버튼 클릭 → 600ms 후 DOM 안정화 → 재필터)
@@ -1807,12 +2129,13 @@
       tabRow.setAttribute('data-crk-mem-search-tabs', '1');
       tabRow.querySelectorAll('button').forEach(btn => {
         btn.addEventListener('click', () => {
+          memSearchToken++;                      // 이전 탭 검색 중단
           setTimeout(async () => {
             const cur = dialog.querySelector(`#${SEARCH_ID} input`);
             const kw  = cur ? cur.value.trim().toLowerCase() : '';
             if (!kw) return;
-            await ensureAllLoaded(dialog, null);
-            applyMemorySearch(dialog, kw);
+            memContentCache.clear();             // 탭이 바뀌면 키(제목) 충돌 방지
+            await searchMemory(dialog, kw);
           }, 600);
         });
       });
@@ -1823,6 +2146,7 @@
     const row = getFooterRow(dialog);
     if (!row) return;
     injectMemorySearch(dialog);              // 멱등 – 목록 렌더 지연/재마운트 시 매 틱 재시도
+    scheduleMemoryTags();                    // 멱등 – 제목 옆 태그 칩 (rAF로 합쳐서 1프레임 1회)
     if (row.hasAttribute(MB_ATTR)) return;
     row.setAttribute(MB_ATTR, '1');
     const regenBtn = createMemBtn(MB_REGEN, '재생성', '#059669');
