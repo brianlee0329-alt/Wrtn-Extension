@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         크랙 파피루스
-// @version      2.0.2
+// @version      2.1.0
 // @description  유저노트 프리셋 저장/불러오기 + 대화 프로필 폴더/접힘 관리 + 페르소나 이식
 // @match        https://crack.wrtn.ai/*
 // @require      https://cdn.jsdelivr.net/npm/dexie@4.2.1/dist/dexie.min.js#sha256-STeEejq7AcFOvsszbzgCDL82AjypbLLjD5O6tUByfuA=
@@ -99,48 +99,37 @@ GM_addStyle(`
      §2  PersonaManager 스타일
      ════════════════════════════════════════════════ */
 
-  /* 폴더 바 */
-  #crk-prof-folder-bar {
-    display: flex; align-items: center; gap: 8px;
-    padding: 8px 20px; border-bottom: 1px solid var(--outline_secondary, #e5e3dc);
-    background: var(--bg-background, #fff); flex-shrink: 0;
-  }
-  #crk-prof-folder-select {
-    flex: 1; padding: 5px 8px;
-    border: 1px solid var(--outline_secondary, #d0cdc5); border-radius: 6px;
-    background: var(--surface_secondary, #f4f2ec); font-size: 13px;
-    color: var(--text_primary, #1a1a1a); outline: none; cursor: pointer;
-    font-family: inherit;
-  }
-  #crk-prof-folder-select:focus { border-color: var(--primary, #5b5bd6); }
+  /* 프로필 모달: 관리 버튼 (헤더 우측, 카운터 앞) */
   #crk-prof-manage-btn {
-    padding: 5px 12px; background: transparent;
+    padding: 3px 10px; background: transparent; flex-shrink: 0;
     border: 1px solid var(--outline_secondary, #d0cdc5); border-radius: 6px;
-    font-size: 12px; color: var(--text_tertiary, #888); cursor: pointer;
+    font-size: 12px; line-height: 1.4; color: var(--text_tertiary, #888); cursor: pointer;
     font-family: inherit; white-space: nowrap; transition: background 0.15s;
   }
   #crk-prof-manage-btn:hover { background: var(--accent, rgba(0,0,0,0.05)); }
 
-  /* 카드 접힘/펼침 버튼 */
-  .crk-prof-collapse-btn {
-    flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: none;
-    border-radius: 4px; background: transparent; margin-left: auto;
-    color: var(--text_tertiary, #999); font-size: 11px; line-height: 1;
-    cursor: pointer; display: flex; align-items: center; justify-content: center;
-    transition: background 0.1s, color 0.1s; font-family: inherit;
+  /* 프로필 모달: 폴더 구분 헤더 (ul 안에서 CSS order 로 각 폴더 항목 바로 앞에 배치) */
+  li.crk-prof-fhead { list-style: none; margin: 0; padding: 0; }
+  .crk-prof-fhead-btn {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    padding: 6px 8px; border: none; border-radius: 6px; text-align: left;
+    background: var(--surface_secondary, #f4f2ec); cursor: pointer;
+    font-family: inherit; font-size: 12px; font-weight: 600;
+    color: var(--text_secondary, #666); transition: background 0.1s;
   }
-  .crk-prof-collapse-btn:hover {
-    background: var(--accent, rgba(0,0,0,0.07));
-    color: var(--text_primary, #1a1a1a);
-  }
+  .crk-prof-fhead-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--surface_secondary, #f4f2ec) 85%, #000 15%); }
+  .crk-prof-fhead-btn:disabled { cursor: default; opacity: 0.75; }
+  .crk-prof-fhead-chev { width: 10px; flex-shrink: 0; font-size: 10px; transition: transform 0.12s; }
+  .crk-prof-fhead[data-collapsed="1"] .crk-prof-fhead-chev { transform: rotate(-90deg); }
+  .crk-prof-fhead-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crk-prof-fhead-count { font-weight: 500; color: var(--text_tertiary, #999); font-variant-numeric: tabular-nums; }
 
-  /* 수동 라벨 배지 (접힌 상태에서만 표시) */
+  /* 수동 라벨 배지: 프로필 이름 옆 (이름 span 과 같은 행) */
   .crk-prof-labels {
-    display: flex; gap: 4px; align-items: center; flex-wrap: wrap;
+    display: flex; gap: 4px; align-items: center; flex: 0 1 auto; min-width: 0; overflow: hidden;
   }
-  [data-crk-collapsed="0"] .crk-prof-labels { display: none; }
   .crk-prof-label {
-    display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px;
+    display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
     background: color-mix(in srgb, var(--primary, #5b5bd6) 12%, transparent);
     color: var(--primary, #5b5bd6); font-size: 11px; font-weight: 500; line-height: 1.6;
     white-space: nowrap; max-width: 80px; overflow: hidden; text-overflow: ellipsis;
@@ -171,11 +160,6 @@ GM_addStyle(`
   }
   .crk-mgr-label-add-input:focus { border-color: var(--primary, #5b5bd6); }
   .crk-mgr-label-add-input::placeholder { color: var(--text_disabled, #bbb); }
-
-  /* 접힌 카드: 내용 <p> 숨김 */
-  [data-crk-collapsed="1"] > p.typo-text-md_leading-none_medium { display: none !important; }
-  /* 접힌 카드: 패딩 축소 */
-  [data-crk-collapsed="1"] { padding-top: 10px !important; padding-bottom: 10px !important; }
 
   /* ──────────────────────────────────────────────
      관리 모달
@@ -581,6 +565,15 @@ function _makeThrottle(fn, wait) {
 //  - 프로필 관리 탭: 현재 대화 프로필 목록에 없는 항목(이름·내용 앞 40자 변경 등으로
 //    남은 옛 폴더/순서/라벨 정보)을 감지해 표시 + 항목별 삭제 / 일괄 정리 (2단계 확인)
 //  - 자동 삭제는 하지 않음 (목록이 일부만 렌더링된 상태에서의 오삭제 방지)
+//
+//  2.1.0 변경사항 (플랫폼 프로필 UI 대규모 개편 대응):
+//  - 프로필 선택칸이 Radix 콤보박스 → '선택 모달을 여는 버튼'으로 바뀜:
+//    작품 모달·작품 페이지의 선택칸 이식(transplant)이 새 구조를 인식하도록 복구
+//  - 프로필 모달(<ul><li> 구조) 재대응: 카드 인식·이름/내용 추출을 구조/ARIA 기준으로 교체
+//  - 분류 드롭다운(한 폴더만 표시) → 폴더별 접기/펼치기 헤더 (접힘 상태는 저장, 검색 중에는 무시)
+//  - 태그(수동 라벨)는 유지: 프로필 이름 옆에 항상 표시 / 관리 버튼은 모달 헤더로 이동
+//  - 카드 내용 접기/펼치기 제거 (새 구조는 내용이 2줄 clamp 라 불필요)
+//  - 프로필 선택 드롭다운이 사라져 2.0.1 의 Radix 드롭다운 순서 반영 코드 제거
 // ════════════════════════════════════════════════════════════════════
 (function () {
   'use strict';
@@ -618,9 +611,6 @@ function _makeThrottle(fn, wait) {
     localStorage.setItem(META_KEY, JSON.stringify(meta));
   }
 
-  // ── 현재 선택 폴더 (IIFE 스코프) ──────────────────────────────────
-  let activeFolderId = 'uncategorized';
-
   // ── DOM 유틸 ──────────────────────────────────────────────────────
 
   /** 대화 프로필 모달 탐색 */
@@ -638,35 +628,42 @@ function _makeThrottle(fn, wait) {
     return el.offsetParent !== null || el.offsetWidth > 0 || el.offsetHeight > 0;
   }
 
-  // [정적 캡처 기반 미검증]
-  // 스크롤 컨테이너: overflow-y-scroll 클래스를 포함하는 요소
-  function getScrollContainer(modal) {
-    return modal.querySelector('[class*="overflow-y-scroll"]') ?? null;
-  }
-
-  // [정적 캡처 기반 미검증]
-  // 카드 목록 컨테이너: 첫 번째 bg-surface_tertiary cursor-pointer 카드의 부모
-  function getCardListContainer(modal) {
-    const first = modal.querySelector('div.bg-surface_tertiary.cursor-pointer');
-    return first?.parentElement ?? null;
-  }
-
-  // [정적 캡처 기반 미검증]
-  // 카드: bg-surface_tertiary cursor-pointer + 이름 span 포함
+  // [정적 캡처 기반 미검증 — 2026-12 개편 구조(프로필_선택_HTML 캡처)]
+  // 프로필 카드 = 선택 오버레이 버튼(button[aria-pressed][aria-labelledby])을 가진 <li>.
+  //   li > [아바타 span, 오버레이 button, div > [div > (#라벨컨테이너[현재 배지?, 이름 span] + 더보기 button), p(내용)]]
+  // 클래스(typo-*, Tailwind)는 배포마다 바뀌므로 구조/ARIA 속성만 기준으로 삼는다.
   function getPersonaCards(modal) {
-    return Array.from(
-      modal.querySelectorAll('div.bg-surface_tertiary.cursor-pointer')
-    ).filter(el => el.querySelector('span.typo-text-base_leading-none_semibold'));
+    const cards = new Set();
+    for (const btn of modal.querySelectorAll('button[aria-pressed][aria-labelledby]')) {
+      const li = btn.closest('li');
+      if (li && modal.contains(li)) cards.add(li);
+    }
+    return Array.from(cards);
   }
 
-  // [정적 캡처 기반 미검증]
+  // 이름(+ '현재' 배지)을 감싸는 라벨 컨테이너 = 오버레이 버튼의 aria-labelledby 대상
+  function getCardLabelBox(card) {
+    const id = card.querySelector('button[aria-labelledby]')?.getAttribute('aria-labelledby');
+    return id ? card.querySelector(`[id="${id}"]`) : null;
+  }
+
+  // 이름 요소 = 라벨 컨테이너 자식 중 (우리가 넣은 요소·'현재' 배지 제외) 텍스트가 있는 마지막 요소
+  function getCardNameEl(card) {
+    const box = getCardLabelBox(card); if (!box) return null;
+    const kids = Array.from(box.children).filter(el => {
+      const t = el.textContent.trim();
+      return t && t !== '현재' && !el.hasAttribute('data-crk-inj');
+    });
+    return kids.at(-1) ?? null;
+  }
+
   function getCardName(card) {
-    return card.querySelector('span.typo-text-base_leading-none_semibold')?.textContent?.trim() ?? '';
+    return getCardNameEl(card)?.textContent?.trim() ?? '';
   }
 
-  // [정적 캡처 기반 미검증]
+  // 내용 앞 40자 (<p> 의 line-clamp 는 CSS 뿐이라 textContent 는 전체 내용)
   function getCardContentPrefix(card) {
-    const p = card.querySelector('p.typo-text-md_leading-none_medium');
+    const p = card.querySelector('p');
     return (p?.textContent ?? '').trim().slice(0, 40);
   }
 
@@ -676,17 +673,34 @@ function _makeThrottle(fn, wait) {
    * DOM 카드를 스캔하여 프로필 태그를 부여/조회한다.
    * 이름 + 내용 앞 40자로 기존 매핑을 탐색하고,
    * 없으면 신규 태그를 발급하여 미분류 폴더에 배정한다.
+   * 이름을 읽지 못한 카드(선택자 불일치 등)는 등록하지 않는다.
    * @param {Element} modal
    * @returns {ReturnType<typeof defaultMeta>}
    */
   function ensureProfileTags(modal) {
     const meta    = loadMeta();
-    const cards   = getPersonaCards(modal);
     let   changed = false;
+    const idents  = getPersonaCards(modal).map(card => ({
+      card, name: getCardName(card), prefix: getCardContentPrefix(card),
+    }));
 
-    for (const card of cards) {
-      const name   = getCardName(card);
-      const prefix = getCardContentPrefix(card);
+    // [이관 보정] 등록 정보는 있는데 현재 카드와 (이름 + 내용 앞 40자)가 단 하나도 맞지 않으면
+    // 식별 기준(내용 앞부분을 읽는 위치/형식)이 바뀐 것으로 본다. 이 경우에만, 이름이 서로 유일하게
+    // 대응되는 항목끼리 같은 프로필로 이어받아 폴더·순서·라벨을 보존한다.
+    // 일부만 어긋난 경우(이름 변경·내용 수정)는 기존 동작 그대로 둔다.
+    if (meta.profiles.length && idents.length &&
+        !idents.some(i => meta.profiles.some(p => p.name === i.name && p.contentPrefix === i.prefix))) {
+      for (const i of idents) {
+        if (!i.name) continue;
+        const regs = meta.profiles.filter(p => p.name === i.name);
+        if (regs.length === 1 && idents.filter(x => x.name === i.name).length === 1) {
+          regs[0].contentPrefix = i.prefix; changed = true;
+        }
+      }
+    }
+
+    for (const { card, name, prefix } of idents) {
+      if (!name) continue;
 
       const existing = meta.profiles.find(p => p.name === name && p.contentPrefix === prefix);
       if (existing) {
@@ -739,9 +753,9 @@ function _makeThrottle(fn, wait) {
    *  - 태그는 nextTagIdx 로 단조 증가 발급되므로 usedTags/nextTagIdx 는 건드리지 않는다(재사용 방지).
    *  - 영향받은 폴더만 folderOrder 를 0..n-1 로 재정렬한다
    *    (다른 코드가 "폴더 내 개수 = 다음 order" 규약을 쓰므로 틈/중복을 남기지 않기 위함).
-   *  - 모달이 열려 있으면 카드를 다시 대조한다: ensureProfileTags 가 모든 카드의 data-crk-tag 를
-   *    재지정하므로, 옛 태그를 들고 있던 카드(React 요소 재사용)는 새 항목으로 재등록된다.
-   *    이어서 라벨 배지·폴더 순서 표시를 갱신한다.
+   *  - 모달이 열려 있으면 syncProfileModal 로 카드를 다시 대조한다: ensureProfileTags 가 모든 카드의
+   *    data-crk-tag 를 재지정하므로, 옛 태그를 들고 있던 카드(React 요소 재사용)는 새 항목으로 재등록되고
+   *    라벨 배지·폴더 순서·헤더 표시도 함께 갱신된다.
    * @param {string[]} tags
    * @param {Element|null} chatModal
    * @returns {ReturnType<typeof defaultMeta>} 삭제 반영 후 meta
@@ -761,141 +775,35 @@ function _makeThrottle(fn, wait) {
     saveMeta(meta);
 
     if (!chatModal || !chatModal.isConnected) return meta;
-
-    const fresh = ensureProfileTags(chatModal);
-    transformCards(chatModal);
-    applyFolderView(chatModal, fresh);
-    return fresh;
+    return syncProfileModal(chatModal);
   }
 
-  // ── 카드 변환 (접힘/펼침 버튼 주입) ─────────────────────────────────
+  // ── 프로필 모달: 라벨 배지 · 폴더별 그룹(접기/펼치기) ─────────────────
 
   /**
-   * 접힘/펼침 버튼을 카드 헤더 행의 메뉴 버튼 앞에 삽입한다.
-   * 클릭 이벤트가 카드의 플랫폼 클릭(선택)으로 전파되지 않도록 stopPropagation.
-   * [정적 캡처 기반 미검증]
-   * @param {Element} card
-   */
-  function injectCollapseBtn(card) {
-    if (card.querySelector('.crk-prof-collapse-btn')) return;
-
-    // 헤더 행: flex flex-row gap-2 justify-between
-    const headerRow = card.querySelector('div.flex.flex-row.gap-2.justify-between');
-    if (!headerRow) return;
-
-    // 우측 버튼 그룹 (메뉴 버튼 ⋯ 포함)
-    // 메뉴 버튼 앞에 접힘 버튼 삽입
-    const menuBtn = headerRow.querySelector('button[aria-haspopup="menu"]');
-    if (!menuBtn) return;
-
-    const btn = document.createElement('button');
-    btn.className = 'crk-prof-collapse-btn';
-    btn.textContent = '∧';
-    btn.title = '접기/펼치기';
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      toggleCollapse(card);
-    });
-    headerRow.insertBefore(btn, menuBtn);
-  }
-
-  /** @param {Element} card */
-  function toggleCollapse(card) {
-    const isCollapsed = card.dataset.crkCollapsed === '1';
-    const btn = card.querySelector('.crk-prof-collapse-btn');
-    if (isCollapsed) {
-      card.dataset.crkCollapsed = '0';
-      if (btn) btn.textContent = '∧';
-    } else {
-      card.dataset.crkCollapsed = '1';
-      if (btn) btn.textContent = '∨';
-    }
-  }
-
-  /**
-   * 폴더 필터와 order 적용.
-   * React DOM 비침습: display:none + CSS order 만 사용.
-   * @param {Element} modal
-   * @param {ReturnType<typeof defaultMeta>} meta
-   */
-  function applyFolderView(modal, meta) {
-    const cards = getPersonaCards(modal);
-
-    for (const card of cards) {
-      // @ts-ignore
-      const tag     = card.dataset.crkTag;
-      const profile = meta.profiles.find(p => p.tag === tag);
-      const fid     = profile?.folderId ?? 'uncategorized';
-
-      // 필터링: display
-      if (activeFolderId === '__all__') {
-        // @ts-ignore
-        card.style.display = '';
-      } else {
-        // @ts-ignore
-        card.style.display = fid === activeFolderId ? '' : 'none';
-      }
-
-      // 순서: CSS order
-      const folder      = meta.folders.find(f => f.id === fid);
-      const folderOrder = folder?.order ?? 999;
-      const itemOrder   = profile?.folderOrder ?? 0;
-      // @ts-ignore
-      card.style.order = String(folderOrder * 1000 + itemOrder);
-    }
-
-    // 카드 목록 컨테이너에 flex-col + order 적용
-    const container = getCardListContainer(modal);
-    if (container) {
-      // @ts-ignore
-      container.style.display = 'flex';
-      // @ts-ignore
-      container.style.flexDirection = 'column';
-    }
-  }
-
-  /**
-   * 카드 목록의 신규/미변환 카드에 접힘 버튼을 주입하고
-   * 기본값으로 접힌 상태로 설정한다.
-   * @param {Element} modal
-   */
-  function transformCards(modal) {
-    const meta = loadMeta();
-    for (const card of getPersonaCards(modal)) {
-      if (card.dataset.crkTransformed === '1') {
-        // 이미 변환된 카드도 라벨 배지는 갱신 (관리 모달에서 라벨 변경 후 재호출 시)
-        updateLabelBadges(card, meta);
-        continue;
-      }
-      injectCollapseBtn(card);
-      card.dataset.crkCollapsed  = '1';
-      card.dataset.crkTransformed = '1';
-      updateLabelBadges(card, meta);
-    }
-  }
-
-  /**
-   * 카드에 수동 라벨 배지를 주입/갱신한다.
-   * 이름 span의 부모 행 끝에 삽입. 접힌 상태에서만 CSS로 표시.
+   * 카드의 수동 라벨 배지를 프로필 이름 옆(이름 span 과 같은 행)에 부착/갱신한다.
+   * 라벨은 항상 표시된다(예전 '접힌 카드에서만 표시' 조건은 카드 내용 접기 기능과 함께 제거).
+   * 내용이 같으면 DOM 을 건드리지 않는다(관찰자 루프 방지).
    * [정적 캡처 기반 미검증]
    * @param {Element} card
    * @param {ReturnType<typeof defaultMeta>} meta
    */
   function updateLabelBadges(card, meta) {
-    const tag     = card.dataset.crkTag;
-    const profile = meta.profiles.find(p => p.tag === tag);
+    // @ts-ignore
+    const profile = meta.profiles.find(p => p.tag === card.dataset.crkTag);
     const labels  = profile?.labels ?? [];
+    const sig     = labels.join('\u0001');
+    const box     = getCardNameEl(card)?.parentElement ?? null;
+    const cur     = /** @type {HTMLElement|null} */ (card.querySelector('.crk-prof-labels'));
 
-    card.querySelector('.crk-prof-labels')?.remove();
-    if (!labels.length) return;
-
-    // 이름 span의 부모(flex row) 끝에 배지 컨테이너 삽입
-    const nameSpan = card.querySelector('span.typo-text-base_leading-none_semibold');
-    const nameRow  = nameSpan?.parentElement;
-    if (!nameRow) return;
+    if (!labels.length || !box) { cur?.remove(); return; }
+    if (cur && cur.parentElement === box && cur.dataset.sig === sig) return;
+    cur?.remove();
 
     const wrap = document.createElement('div');
     wrap.className = 'crk-prof-labels';
+    wrap.dataset.crkInj = '1'; wrap.dataset.sig = sig;
+    wrap.setAttribute('aria-hidden', 'true');   // 오버레이 버튼의 접근성 이름(aria-labelledby)에 섞이지 않도록
     for (const label of labels) {
       const badge = document.createElement('span');
       badge.className   = 'crk-prof-label';
@@ -903,106 +811,163 @@ function _makeThrottle(fn, wait) {
       badge.title       = label;
       wrap.appendChild(badge);
     }
-    nameRow.appendChild(wrap);
+    box.appendChild(wrap);
   }
 
-  // ── 폴더 드롭다운 바 ──────────────────────────────────────────────
+  /** 검색어가 있으면 true: 검색 중에는 폴더 접힘을 무시하고 결과를 모두 보여준다 */
+  function isSearching(modal) {
+    const inp = /** @type {HTMLInputElement|null} */ (
+      modal.querySelector('input[name="keyword"], input[aria-label="대화 프로필 검색"]'));
+    return !!inp && inp.value.trim() !== '';
+  }
+
+  /** 폴더 접힘 상태 토글 (meta.folders[].collapsed 에 저장 → 새로고침 후에도 유지) */
+  function toggleFolderCollapsed(modal, folderId) {
+    const meta = loadMeta();
+    const f = meta.folders.find(x => x.id === folderId); if (!f) return;
+    // @ts-ignore
+    f.collapsed = !f.collapsed;
+    saveMeta(meta);
+    applyFolderView(modal, meta);
+  }
 
   /**
+   * 폴더 구분 헤더 생성. ul 안에 끼워 넣는 우리 자체 <li> 이며(React 노드가 아님),
+   * 위치는 CSS order 로만 정한다. data-crk-inj: 관찰자가 자기 변경을 무시하기 위한 표식.
+   * @param {Element} modal
+   * @param {string} folderId
+   */
+  function buildFolderHead(modal, folderId) {
+    const li = document.createElement('li');
+    li.className = 'crk-prof-fhead';
+    li.setAttribute('role', 'presentation');
+    li.dataset.crkInj = '1'; li.dataset.folderId = folderId;
+
+    const btn   = document.createElement('button'); btn.type = 'button'; btn.className = 'crk-prof-fhead-btn';
+    const chev  = document.createElement('span'); chev.className  = 'crk-prof-fhead-chev'; chev.textContent = '▾';
+    const name  = document.createElement('span'); name.className  = 'crk-prof-fhead-name';
+    const count = document.createElement('span'); count.className = 'crk-prof-fhead-count';
+    btn.append(chev, name, count);
+    btn.addEventListener('click', e => { e.stopPropagation(); toggleFolderCollapsed(modal, folderId); });
+    li.appendChild(btn);
+    return li;
+  }
+
+  /**
+   * 폴더별 그룹 표시 (멱등).
+   *  - 카드: CSS order(폴더 순서 × 1000 + 폴더 내 순서) + 접힌 폴더는 display:none
+   *  - 헤더: 각 폴더 항목 바로 앞(order = 폴더 순서 × 1000 − 1)에 접기/펼치기 헤더를 끼워 넣는다
+   *  - 폴더를 하나도 만들지 않았으면(미분류만) 헤더 없이 플랫폼 기본 목록 그대로 둔다
+   *  - 검색 중에는 접힘을 무시한다
+   * React 관리 노드는 이동/래핑하지 않는다(order·display 만 사용).
    * @param {Element} modal
    * @param {ReturnType<typeof defaultMeta>} meta
    */
-  function buildFolderBar(modal, meta) {
-    const bar = document.createElement('div');
-    bar.id = 'crk-prof-folder-bar';
+  function applyFolderView(modal, meta) {
+    if (!modal || !modal.isConnected) return;
+    const cards     = getPersonaCards(modal);
+    const searching = isSearching(modal);
+    const showHeads = meta.folders.length > 1;
 
-    const select = document.createElement('select');
-    select.id = 'crk-prof-folder-select';
+    const fallback = meta.folders.find(f => f.id === 'uncategorized') ?? { id: 'uncategorized', name: '미분류', order: 0 };
+    const folderOf = (/** @type {string} */ fid) => meta.folders.find(f => f.id === fid) ?? fallback;
 
-    // 전체 보기 옵션
-    const allOpt = document.createElement('option');
-    allOpt.value = '__all__'; allOpt.textContent = '전체 보기';
-    select.appendChild(allOpt);
+    /** @type {Map<Element, Map<string, {folder: any, count: number}>>} */
+    const boxes = new Map();
+    for (const card of cards) {
+      // @ts-ignore
+      const profile   = meta.profiles.find(p => p.tag === card.dataset.crkTag);
+      const folder    = folderOf(profile?.folderId ?? 'uncategorized');
+      const collapsed = showHeads && !searching && !!folder.collapsed;
 
-    // 폴더 목록 (order 순)
-    for (const folder of [...meta.folders].sort((a, b) => a.order - b.order)) {
-      const opt = document.createElement('option');
-      opt.value = folder.id; opt.textContent = folder.name;
-      if (folder.id === activeFolderId) opt.selected = true;
-      select.appendChild(opt);
+      // @ts-ignore
+      card.style.order   = String((folder.order ?? 999) * 1000 + (profile?.folderOrder ?? 0));
+      // @ts-ignore
+      card.style.display = collapsed ? 'none' : '';
+
+      const box = card.parentElement; if (!box) continue;
+      let byFolder = boxes.get(box);
+      if (!byFolder) boxes.set(box, byFolder = new Map());
+      const g = byFolder.get(folder.id);
+      if (g) g.count++; else byFolder.set(folder.id, { folder, count: 1 });
     }
 
-    select.addEventListener('change', () => {
-      activeFolderId = select.value;
-      applyFolderView(modal, loadMeta());
-    });
+    for (const box of boxes.keys()) {
+      // @ts-ignore
+      box.style.display = 'flex';
+      // @ts-ignore
+      box.style.flexDirection = 'column';
+    }
 
-    const manageBtn = document.createElement('button');
-    manageBtn.id = 'crk-prof-manage-btn';
-    manageBtn.textContent = '관리';
-    manageBtn.addEventListener('pointerdown', e => { e.stopPropagation(); });
-    manageBtn.addEventListener('click', e => {
+    /** @type {Set<Element>} */
+    const keep = new Set();
+    if (showHeads) {
+      for (const [box, byFolder] of boxes) {
+        /** @type {Map<string|undefined, Element>} */
+        const existing = new Map(
+          Array.from(box.children).filter(el => el.classList.contains('crk-prof-fhead'))
+            // @ts-ignore
+            .map(el => [el.dataset.folderId, el]));
+
+        for (const { folder, count } of byFolder.values()) {
+          let head = existing.get(folder.id);
+          if (!head) { head = buildFolderHead(modal, folder.id); box.appendChild(head); }
+          keep.add(head);
+
+          const collapsed = !searching && !!folder.collapsed;
+          const btn   = /** @type {HTMLButtonElement} */ (head.firstElementChild);
+          const nameE = /** @type {HTMLElement} */ (btn.querySelector('.crk-prof-fhead-name'));
+          const cntE  = /** @type {HTMLElement} */ (btn.querySelector('.crk-prof-fhead-count'));
+          if (nameE.textContent !== folder.name) nameE.textContent = folder.name;
+          if (cntE.textContent  !== String(count)) cntE.textContent = String(count);
+          // @ts-ignore
+          head.style.order = String((folder.order ?? 999) * 1000 - 1);
+          // @ts-ignore
+          head.dataset.collapsed = collapsed ? '1' : '0';
+          btn.setAttribute('aria-expanded', String(!collapsed));
+          btn.disabled = searching;
+        }
+      }
+    }
+    // 더 이상 필요 없는 헤더 정리 (폴더가 비었거나, 폴더를 모두 지웠거나, 목록이 사라졌을 때)
+    for (const head of Array.from(modal.querySelectorAll('li.crk-prof-fhead'))) {
+      if (!keep.has(head)) head.remove();
+    }
+  }
+
+  /**
+   * 관리 버튼을 모달 헤더 우측(카운터 앞)에 넣는다 — 별도 줄을 쓰지 않아 목록 높이를 줄이지 않는다.
+   * 멱등: 이미 있으면 그대로 둔다(React 가 헤더를 다시 그려 지워졌다면 다음 동기화에서 복구).
+   * @param {Element} modal
+   */
+  function injectManageBtn(modal) {
+    if (modal.querySelector('#crk-prof-manage-btn')) return;
+    const host = modal.querySelector('button[aria-label="닫기"]')?.parentElement
+              ?? modal.querySelector('h2')?.parentElement;
+    if (!host) return;
+
+    const btn = document.createElement('button');
+    btn.id = 'crk-prof-manage-btn'; btn.type = 'button'; btn.textContent = '관리';
+    btn.dataset.crkInj = '1';
+    btn.addEventListener('pointerdown', e => { e.stopPropagation(); });
+    btn.addEventListener('click', e => {
       e.stopPropagation();
       openManagerModal(loadMeta(), modal);
     });
-
-    bar.appendChild(select);
-    bar.appendChild(manageBtn);
-    return bar;
+    host.insertBefore(btn, host.firstChild);
   }
 
   /**
-   * 폴더 바를 헤더와 스크롤 컨테이너 사이에 삽입하고,
-   * 스크롤 컨테이너 높이를 폴더 바 높이만큼 줄인다.
+   * 프로필 모달 전체 동기화 (멱등): 태그 매핑 → 관리 버튼 → 라벨 배지 → 폴더 그룹/접힘.
    * @param {Element} modal
-   * @param {ReturnType<typeof defaultMeta>} meta
+   * @returns {ReturnType<typeof defaultMeta>}
    */
-  function injectFolderBar(modal, meta) {
-    if (document.getElementById('crk-prof-folder-bar')) return;
-
-    const scrollContainer = getScrollContainer(modal);
-    if (!scrollContainer) return;
-
-    const bar = buildFolderBar(modal, meta);
-    modal.insertBefore(bar, scrollContainer);
-
-    // 스크롤 컨테이너 높이 조정 (폴더 바 높이 44px 예약)
-    const barH = bar.offsetHeight || 44;
-    // @ts-ignore
-    scrollContainer.style.height    = `calc(454px - ${barH}px)`;
-    // @ts-ignore
-    scrollContainer.style.maxHeight = `calc(454px - ${barH}px)`;
-  }
-
-  /**
-   * 폴더 드롭다운 select 옵션을 meta 기준으로 재구성한다.
-   * (관리 모달에서 폴더를 추가/삭제/수정했을 때 호출)
-   * @param {Element} modal
-   * @param {ReturnType<typeof defaultMeta>} meta
-   */
-  function refreshFolderDropdown(modal, meta) {
-    const select = document.getElementById('crk-prof-folder-select');
-    if (!select) return;
-    // @ts-ignore
-    select.innerHTML = '';
-
-    const allOpt = document.createElement('option');
-    allOpt.value = '__all__'; allOpt.textContent = '전체 보기';
-    select.appendChild(allOpt);
-
-    for (const folder of [...meta.folders].sort((a, b) => a.order - b.order)) {
-      const opt = document.createElement('option');
-      opt.value = folder.id; opt.textContent = folder.name;
-      if (folder.id === activeFolderId) opt.selected = true;
-      select.appendChild(opt);
-    }
-
-    // activeFolderId가 삭제된 폴더일 경우 미분류로 복귀
-    if (!meta.folders.find(f => f.id === activeFolderId)) {
-      activeFolderId = 'uncategorized';
-      // @ts-ignore
-      select.value = 'uncategorized';
-    }
+  function syncProfileModal(modal) {
+    const meta = ensureProfileTags(modal);
+    injectManageBtn(modal);
+    for (const card of getPersonaCards(modal)) updateLabelBadges(card, meta);
+    applyFolderView(modal, meta);
+    return meta;
   }
 
   // ── 관리 모달 ─────────────────────────────────────────────────────
@@ -1123,7 +1088,7 @@ function _makeThrottle(fn, wait) {
         saveMeta(newMeta);
         row.remove();
         fillFolderList(panel.querySelector('.crk-mgr-folder-list'), newMeta, chatModal, overlay);
-        refreshFolderDropdown(chatModal, newMeta);
+        applyFolderView(chatModal, newMeta);
       });
       cxl.addEventListener('click', () => row.remove());
       input.addEventListener('keydown', e => { if (e.key === 'Enter') ok.click(); if (e.key === 'Escape') cxl.click(); });
@@ -1181,7 +1146,6 @@ function _makeThrottle(fn, wait) {
           newMeta.folders.forEach((f, i) => { f.order = i; });
           saveMeta(newMeta);
           fillFolderList(container, newMeta, chatModal, overlay);
-          refreshFolderDropdown(chatModal, newMeta);
           applyFolderView(chatModal, newMeta);
         });
       }
@@ -1206,7 +1170,7 @@ function _makeThrottle(fn, wait) {
             saveMeta(newMeta);
             nameEl.textContent = name; nameEl.style.display = '';
             inp.remove(); save.remove(); cxl.remove();
-            refreshFolderDropdown(chatModal, newMeta);
+            applyFolderView(chatModal, newMeta);
           });
           cxl.addEventListener('click', () => { nameEl.style.display = ''; inp.remove(); save.remove(); cxl.remove(); });
           inp.addEventListener('keydown', e => { if (e.key === 'Enter') save.click(); if (e.key === 'Escape') cxl.click(); });
@@ -1221,9 +1185,7 @@ function _makeThrottle(fn, wait) {
             newMeta.folders = newMeta.folders.filter(f => f.id !== folder.id);
             newMeta.folders.forEach((f, i) => { f.order = i; });
             saveMeta(newMeta);
-            if (activeFolderId === folder.id) activeFolderId = 'uncategorized';
             fillFolderList(container, newMeta, chatModal, overlay);
-            refreshFolderDropdown(chatModal, newMeta);
             applyFolderView(chatModal, newMeta);
           } else {
             delBtn.dataset.confirm = '1'; delBtn.textContent = '!'; delBtn.style.color = '#ef4444';
@@ -1510,54 +1472,69 @@ function _makeThrottle(fn, wait) {
 
   /**
    * 대화 프로필 모달이 열려있을 때:
-   * 1. 태그 매핑 확인/부여
-   * 2. 카드 접힘 버튼 주입
-   * 3. 폴더 바 삽입
-   * 4. 폴더/순서 뷰 적용
-   * 5. 카드 목록 변화 감시
+   * 1. 태그 매핑 확인/부여 · 관리 버튼 · 라벨 배지 · 폴더 그룹/접힘 (syncProfileModal)
+   * 2. 목록 변화 감시 (검색·프로필 추가/삭제/수정)
    */
   function injectProfileUI() {
     const modal = findChatModal(); if (!modal) return;
     if (modal.dataset.crkProfInjected === '1') return;
     modal.dataset.crkProfInjected = '1';
 
-    const meta = ensureProfileTags(modal);
-    transformCards(modal);
-    injectFolderBar(modal, meta);
-    applyFolderView(modal, meta);
-    watchCardList(modal);
+    syncProfileModal(modal);
+    watchProfileList(modal);
   }
 
   /**
-   * 카드 목록 컨테이너를 MutationObserver로 감시.
-   * 새 카드 추가(프로필 추가) 또는 카드 변환 속성 소실 시 재처리.
+   * 모달 전체를 감시해 목록 변화에 맞춰 다시 동기화한다.
+   *  - 우리가 넣은 노드(data-crk-inj)의 변화는 무시 → 자기 갱신으로 인한 무한 루프 방지
+   *  - 텍스트 변경(characterData)도 감시: 프로필 이름 수정 시 React 가 li 를 재사용하며 글자만 바꾸는 경우
+   *  - 검색어 입력(input 이벤트)은 DOM 변화보다 먼저 '접힘 무시' 상태를 반영
+   *  - requestAnimationFrame 으로 한 프레임에 한 번만 실행
    * @param {Element} modal
    */
-  function watchCardList(modal) {
-    const container = getCardListContainer(modal); if (!container) return;
-    const obs = new MutationObserver(() => {
-      const cards = getPersonaCards(modal);
-      const needsTag       = cards.some(c => !c.dataset.crkTag);
-      const needsTransform = cards.some(c => c.dataset.crkTransformed !== '1');
-      if (needsTag || needsTransform) {
-        const newMeta = ensureProfileTags(modal);
-        transformCards(modal);
-        applyFolderView(modal, newMeta);
+  function watchProfileList(modal) {
+    // 같은 모달 요소가 숨김→표시로 재사용되어 다시 주입되더라도 관찰자/리스너가 중복 등록되지 않게 한다
+    if (modal.dataset.crkWatching === '1') return;
+    modal.dataset.crkWatching = '1';
+
+    let pending = false;
+    const schedule = () => {
+      if (pending) return; pending = true;
+      requestAnimationFrame(() => { pending = false; if (modal.isConnected) syncProfileModal(modal); });
+    };
+    const isOwn = (/** @type {Node} */ n) =>
+      !!(n.nodeType === 1 ? /** @type {Element} */ (n) : n.parentElement)?.closest('[data-crk-inj]');
+
+    new MutationObserver(muts => {
+      for (const m of muts) {
+        if (isOwn(m.target)) continue;
+        const touched = [...m.addedNodes, ...m.removedNodes];
+        if (touched.length && touched.every(isOwn)) continue;
+        schedule(); return;
       }
-    });
-    obs.observe(container, { childList: true, subtree: false, attributes: true, attributeFilter: ['class', 'data-crk-transformed'] });
+    }).observe(modal, { childList: true, subtree: true, characterData: true });
+
+    modal.addEventListener('input', e => {
+      const t = /** @type {Element|null} */ (e.target);
+      if (t?.matches?.('input[name="keyword"], input[aria-label="대화 프로필 검색"]')) schedule();
+    }, true);
   }
 
-  // ── transplant 관련 (기존 유지) ───────────────────────────────────
+  // ── transplant 관련 (작품 모달·작품 페이지의 프로필 선택칸을 액션 버튼 위로 이식) ──
   const MOVED_ATTR     = 'data-crk-persona-moved';
   const ACTION_KEYWORDS = ['이어하기', '새로하기', '플레이'];
+
+  // 선택칸 컨트롤: 구 UI = Radix Select(button[role=combobox]),
+  // 2026-12 개편 UI = 선택 모달을 여는 일반 버튼(라벨 행의 직계 자식). 둘 다 인식한다.
+  const hasPersonaControl = (/** @type {Element} */ row) =>
+    !!row.querySelector('button[role="combobox"], :scope > button');
 
   function findPersonaRow(root) {
     for (const el of root.querySelectorAll(':is(p, span)')) {
       if (el.textContent.trim() !== '대화 프로필') continue;
       const row = el.parentElement; if (!row) continue;
       if (row.getAttribute(MOVED_ATTR) === '1') continue;
-      if (row.querySelector('button[role="combobox"]')) return row;
+      if (hasPersonaControl(row)) return row;
     }
     return null;
   }
@@ -1582,7 +1559,7 @@ function _makeThrottle(fn, wait) {
     const buttonRow = findActionButtonRow(root); if (!buttonRow) return;
     const prev = buttonRow.previousElementSibling;
     if (prev && prev.getAttribute(MOVED_ATTR) === '1') {
-      if (prev.querySelector('button[role="combobox"]')) return;
+      if (hasPersonaControl(prev)) return;
       prev.remove();
     }
     const personaRow = findPersonaRow(root); if (!personaRow) return;
@@ -1606,106 +1583,6 @@ function _makeThrottle(fn, wait) {
 
   function transplantInContext(root) { transplantPersonaRow(root); watchForRewire(root); }
 
-  // ── Radix 프로필 선택 드롭다운 순서 적용 ────────────────────────────
-
-  /**
-   * [role="option"] 엘리먼트에서 프로필 이름을 추출한다.
-   * 1순위: aria-labelledby → viewport 내 속성 선택자 (콜론 등 특수문자 안전)
-   * 2순위: option 내 마지막 <span> 텍스트 (폴백)
-   * @param {Element} option
-   * @param {Element} viewport
-   * @returns {string}
-   */
-  function extractOptionName(option, viewport) {
-    const labelId = option.getAttribute('aria-labelledby');
-    if (labelId) {
-      // document.getElementById 대신 속성 선택자 사용:
-      // radix-:r4e: 같은 콜론 포함 ID도 [id="..."] 형태에서는 안전하게 매칭됨
-      const nameEl = viewport.querySelector(`[id="${labelId}"]`);
-      const name = nameEl?.textContent?.trim() ?? '';
-      if (name) return name;
-    }
-    // 폴백: option 안 마지막 <span> (체크마크 아이콘 span 이후의 이름 span)
-    const spans = option.querySelectorAll('span');
-    return Array.from(spans).at(-1)?.textContent?.trim() ?? '';
-  }
-
-  /**
-   * Radix Select viewport 내 [role="option"] 에 CSS order를 주입하여
-   * meta의 folder.order / folderOrder 기반 정렬을 드롭다운에 반영한다.
-   * @param {Element} viewport
-   */
-  function tryApplyOrderToProfileDropdown(viewport) {
-    const meta = loadMeta();
-    if (!meta.profiles.length) return;
-
-    const options = Array.from(viewport.querySelectorAll('[role="option"]'));
-    if (options.length < 2) return;
-
-    // 이름 추출 + 프로필 드롭다운 여부 판별 (2개 이상 일치 시 적용)
-    /** @type {Map<Element, string>} */
-    const nameMap = new Map();
-    let matchCount = 0;
-    for (const opt of options) {
-      const name = extractOptionName(opt, viewport);
-      nameMap.set(opt, name);
-      if (name && meta.profiles.some(p => p.name === name)) matchCount++;
-    }
-    if (matchCount < 2) return;
-
-    // meta 기준 정렬 인덱스 계산
-    const sorted = [...meta.profiles].sort((a, b) => {
-      const fa = meta.folders.find(f => f.id === a.folderId);
-      const fb = meta.folders.find(f => f.id === b.folderId);
-      const oa = (fa?.order ?? 999) * 1000 + (a.folderOrder ?? 0);
-      const ob = (fb?.order ?? 999) * 1000 + (b.folderOrder ?? 0);
-      return oa - ob;
-    });
-
-    // viewport를 flex-col 컨테이너로 전환 → CSS order 활성화
-    // @ts-ignore
-    viewport.style.display = 'flex';
-    // @ts-ignore
-    viewport.style.flexDirection = 'column';
-
-    for (const [opt, name] of nameMap) {
-      const idx = sorted.findIndex(p => p.name === name);
-      // @ts-ignore
-      opt.style.order = String(idx === -1 ? 9999 : idx);
-    }
-  }
-
-  /**
-   * document.body 전체 하위 변화를 감시(subtree: true).
-   *
-   * subtree: true 이유:
-   *  - Radix 포털이 body 직계 자식이 아닌 중간 컨테이너 안에 있을 때 대응
-   *  - React 18 concurrent 렌더링에서 wrapper가 먼저(빈 채로) 삽입된 뒤
-   *    viewport/option이 다음 마이크로태스크에 채워지는 경우 대응
-   *    (subtree: true면 viewport 삽입 자체를 별도로 포착)
-   *
-   * 성능: 추가된 노드가 HTMLElement가 아니면 즉시 continue; viewport 탐색도
-   *   속성 선택자 한 번으로 끝나므로 실질적 부하는 경미하다.
-   */
-  function watchRadixProfileDropdown() {
-    new MutationObserver(mutations => {
-      for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-          if (!(node instanceof HTMLElement)) continue;
-
-          // Case 1: viewport 노드 자체가 삽입됨
-          if (node.hasAttribute('data-radix-select-viewport')) {
-            tryApplyOrderToProfileDropdown(node); continue;
-          }
-
-          // Case 2: 추가된 노드 내부에 viewport가 이미 존재
-          const vp = node.querySelector('[data-radix-select-viewport]');
-          if (vp) tryApplyOrderToProfileDropdown(vp);
-        }
-      }
-    }).observe(document.body, { childList: true, subtree: true });
-  }
-
   // ── inject + Observer ──────────────────────────────────────────────
   let _injectRunning = false;
 
@@ -1722,7 +1599,7 @@ function _makeThrottle(fn, wait) {
         if (old && !isVisible(old)) delete /** @type {HTMLElement} */ (old).dataset.crkProfInjected;
       }
 
-      // transplant (채팅 방 내 Combobox 이식)
+      // transplant (작품 모달·작품 페이지의 프로필 선택칸 이식)
       const webModal = document.getElementById('web-modal');
       if (webModal && isVisible(webModal)) transplantInContext(webModal);
       else transplantInContext(document.body);
@@ -1733,9 +1610,6 @@ function _makeThrottle(fn, wait) {
   const webModal = document.getElementById('web-modal');
   if (webModal) new MutationObserver(() => inject()).observe(webModal, { childList: true, subtree: true, attributes: true });
   new MutationObserver(() => inject()).observe(document.body, { childList: true, subtree: false });
-
-  // Radix 프로필 선택 드롭다운 순서 반영 시작
-  watchRadixProfileDropdown();
 
   // rAF 루프 (§1과 오프셋: 1500ms 지연)
   let _lastInjectTime = 0;
