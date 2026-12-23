@@ -264,7 +264,7 @@
                 } else if (text.includes('슈퍼') || text.includes('프로')) {
                     opt.style.gridColumn = '2';
                     opt.style.gridRow = standardRow++;
-                } else if (text.includes('파워')) {
+                } else if (text.includes('파워') || text.includes('크랙')) {
                     opt.style.gridColumn = '3';
                     opt.style.gridRow = entryRow++;
                 } else {
@@ -289,14 +289,21 @@
                 ].join(';');
                 expandBtn.innerHTML = '<svg fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="width:16px;height:16px;pointer-events:none;"><path clip-rule="evenodd" fill-rule="evenodd" d="m5.645 9.566 1.13-1.132L12 13.66l5.224-5.225 1.132 1.132L12 15.92z"></path></svg>';
 
+                // 접힘(기본) 상태 높이를 인라인으로 명시.
+                // 플랫폼이 h-[min(569px,...)] 클래스를 없애고 max-h-[min(20rem,...)](sm 이상 약 320px,
+                // 미만 약 240px) 상한만 남겨서, 클래스에 맡기면 첫 오픈 시 그 상한에서 잘렸음.
+                // (기존 코드는 maxheight 오타로 펼침 때 넣은 max-height:75dvh가 접어도 남아,
+                //  펼쳤다 접은 뒤에만 우연히 상한이 풀려 정상 높이로 보였음)
+                // 값을 바꾸고 싶으면 아래 상수만 수정.
+                const MODEL_MODAL_BASE_H = 'min(569px, var(--radix-popover-content-available-height, 90dvh))';
                 const applyExpandState = () => {
                     if (CFG.modelModalExpanded) {
                         content.style.height = '75dvh';
                         content.style.maxHeight = '75dvh';
                         expandBtn.style.transform = 'rotate(180deg)';
                     } else {
-                        content.style.height = ''; // 비워서 플랫폼 기본 h-[min(569px,...)] 클래스로 복귀
-                        content.style.maxheight = '';
+                        content.style.height = MODEL_MODAL_BASE_H;
+                        content.style.maxHeight = 'none'; // 플랫폼 max-h 클래스 상한 해제
                         expandBtn.style.transform = 'rotate(0deg)';
                     }
                 };
