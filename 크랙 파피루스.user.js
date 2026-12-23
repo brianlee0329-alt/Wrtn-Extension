@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         크랙 파피루스
-// @version      2.1.0
-// @description  유저노트 프리셋 저장/불러오기 + 대화 프로필 폴더/접힘 관리 + 페르소나 이식
+// @version      2.2.0
+// @description  유저노트 프리셋 저장/불러오기 + 대화 프로필 폴더 접기/펼치기 관리
 // @match        https://crack.wrtn.ai/*
 // @require      https://cdn.jsdelivr.net/npm/dexie@4.2.1/dist/dexie.min.js#sha256-STeEejq7AcFOvsszbzgCDL82AjypbLLjD5O6tUByfuA=
 // @grant        GM_addStyle
@@ -551,7 +551,7 @@ function _makeThrottle(fn, wait) {
 
 
 // ════════════════════════════════════════════════════════════════════
-//  §2.  PersonaManager — 대화 프로필 폴더/접힘 관리 + 페르소나 이식
+//  §2.  PersonaManager — 대화 프로필 폴더 접기/펼치기 관리
 //
 //  v3.0.0 변경사항:
 //  - 대화 프로필 폴더 분류 + 접힘/펼침 UI 신규 추가
@@ -574,6 +574,11 @@ function _makeThrottle(fn, wait) {
 //  - 태그(수동 라벨)는 유지: 프로필 이름 옆에 항상 표시 / 관리 버튼은 모달 헤더로 이동
 //  - 카드 내용 접기/펼치기 제거 (새 구조는 내용이 2줄 clamp 라 불필요)
 //  - 프로필 선택 드롭다운이 사라져 2.0.1 의 Radix 드롭다운 순서 반영 코드 제거
+//
+//  2.2.0 변경사항 (프로필 선택칸 DOM·위치 재변경 대응):
+//  - 작품 모달·작품 페이지의 프로필 선택칸 위치 조정(transplant) 기능 전체 제거
+//    (플랫폼이 선택칸을 이미 최상단 근처에 배치). 함께 #web-modal 전용 관찰자도 제거
+//  - 프로필 모달(폴더 접기/펼치기·라벨·관리 모달)은 변경 없음
 // ════════════════════════════════════════════════════════════════════
 (function () {
   'use strict';
@@ -1520,69 +1525,6 @@ function _makeThrottle(fn, wait) {
     }, true);
   }
 
-  // ── transplant 관련 (작품 모달·작품 페이지의 프로필 선택칸을 액션 버튼 위로 이식) ──
-  const MOVED_ATTR     = 'data-crk-persona-moved';
-  const ACTION_KEYWORDS = ['이어하기', '새로하기', '플레이'];
-
-  // 선택칸 컨트롤: 구 UI = Radix Select(button[role=combobox]),
-  // 2026-12 개편 UI = 선택 모달을 여는 일반 버튼(라벨 행의 직계 자식). 둘 다 인식한다.
-  const hasPersonaControl = (/** @type {Element} */ row) =>
-    !!row.querySelector('button[role="combobox"], :scope > button');
-
-  function findPersonaRow(root) {
-    for (const el of root.querySelectorAll(':is(p, span)')) {
-      if (el.textContent.trim() !== '대화 프로필') continue;
-      const row = el.parentElement; if (!row) continue;
-      if (row.getAttribute(MOVED_ATTR) === '1') continue;
-      if (hasPersonaControl(row)) return row;
-    }
-    return null;
-  }
-
-  function findActionButtonRow(root) {
-    for (const btn of root.querySelectorAll('button')) {
-      if (!isVisible(btn)) continue;
-      if (!ACTION_KEYWORDS.includes(btn.textContent.trim())) continue;
-      let el = btn.parentElement;
-      while (el && el !== document.body) {
-        if (el.classList.contains('flex-row')) return el;
-        el = el.parentElement;
-      }
-    }
-    return null;
-  }
-
-  const rewireObservers = new WeakMap();
-  const watchedRoots    = new WeakSet();
-
-  function transplantPersonaRow(root) {
-    const buttonRow = findActionButtonRow(root); if (!buttonRow) return;
-    const prev = buttonRow.previousElementSibling;
-    if (prev && prev.getAttribute(MOVED_ATTR) === '1') {
-      if (hasPersonaControl(prev)) return;
-      prev.remove();
-    }
-    const personaRow = findPersonaRow(root); if (!personaRow) return;
-    const entry = rewireObservers.get(root); entry?.obs?.disconnect();
-    personaRow.style.setProperty('padding', '10px 20px 8px', 'important');
-    personaRow.style.setProperty('border-top', '1px solid var(--border-divider_primary, var(--outline_secondary, #2a2a2a))', 'important');
-    personaRow.setAttribute(MOVED_ATTR, '1');
-    buttonRow.parentElement?.insertBefore(personaRow, buttonRow);
-    Promise.resolve().then(() => { if (entry) entry.obs.observe(entry.scrollBody, { childList: true, subtree: true }); });
-  }
-
-  function watchForRewire(root) {
-    if (watchedRoots.has(root)) return;
-    watchedRoots.add(root);
-    const scrollBody = root.querySelector('[overflow="auto"]')
-      ?? root.querySelector('.character-info-modal-content-body') ?? root;
-    const obs = new MutationObserver(() => { if (findPersonaRow(scrollBody)) transplantPersonaRow(root); });
-    obs.observe(scrollBody, { childList: true, subtree: true });
-    rewireObservers.set(root, { obs, scrollBody });
-  }
-
-  function transplantInContext(root) { transplantPersonaRow(root); watchForRewire(root); }
-
   // ── inject + Observer ──────────────────────────────────────────────
   let _injectRunning = false;
 
@@ -1598,17 +1540,10 @@ function _makeThrottle(fn, wait) {
         const old = document.querySelector('[data-crk-prof-injected="1"]');
         if (old && !isVisible(old)) delete /** @type {HTMLElement} */ (old).dataset.crkProfInjected;
       }
-
-      // transplant (작품 모달·작품 페이지의 프로필 선택칸 이식)
-      const webModal = document.getElementById('web-modal');
-      if (webModal && isVisible(webModal)) transplantInContext(webModal);
-      else transplantInContext(document.body);
     } finally { _injectRunning = false; }
   }
 
-  // body 직접 자식 감시 (모달 열림 감지)
-  const webModal = document.getElementById('web-modal');
-  if (webModal) new MutationObserver(() => inject()).observe(webModal, { childList: true, subtree: true, attributes: true });
+  // body 직접 자식 감시 (프로필 모달은 body 아래 포털로 열림 → 열림 감지)
   new MutationObserver(() => inject()).observe(document.body, { childList: true, subtree: false });
 
   // rAF 루프 (§1과 오프셋: 1500ms 지연)
