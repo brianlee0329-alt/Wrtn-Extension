@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Crack 레이아웃 조절기
 // @namespace    https://github.com/local/crack-layout
-// @version      1.6.3
+// @version      1.6.4
 // @description  채팅창 너비 조절 + 컴팩트 모드
 // @match        https://crack.wrtn.ai/stories/*
 // @grant        GM_setValue
@@ -183,98 +183,184 @@
     window.addEventListener('DOMContentLoaded', injectAntiScrollStyle);
 
     // 모델 선택창의 동적 생성 변화를 감지하고 레이아웃을 재배치하는 함수
-    // (v1.6.4: cmdk 콤보박스에서 다시 개편 — cmdk-* 속성과 role="option"이 모두
-    //  사라지고, 그냥 <div class="flex flex-col"> 안에 <button> 12개가 나란히
-    //  들어있는 형태로 단순화됨(role="dialog"만 남음). cmdk-list-sizer selector가
-    //  0건 매칭되어 전체 기능이 다시 무효화된 상태였음.
-    //  새 구조: role="dialog"(바깥 박스, 폭/높이 대상) 직계 자식 div.flex.flex-col
-    //         (옵션 직계 부모, 구 viewport/sizer 역할) 안에 <button> 12개
-    //  ⚠ role="dialog"는 플랫폼에 흔해서, 모델 카드 특유의
-    //    img[src*="model-icon/"] 아이콘이 전부 있는 컨테이너인지 확인해서만
-    //    동작하도록 판별 조건을 추가함 (다른 팝오버 오작동 방지)
-    //  ※ 신규 모델 추가(하이퍼챗 4.0)로 총 11→12개로 늘었으나 키워드 분류
-    //    로직('하이퍼' 포함 매칭)은 그대로 커버됨 — 변경 불필요)
+    //
+    // (신규 모달 개편 대응 — 기존 ':scope > div.flex.flex-col' 구조가 사라져 전체 무효화됐던 것을 재작성)
+    //  신규 구조(실측):
+    //    div[role="dialog"]  (w-[trigger-width] p-0, 높이 제한 없음)
+    //    └ 스크롤러 div  (max-h-[min(400px,…)] md:max-h-[min(560px,…)] overflow-y-auto)
+    //        ├ div.empty:hidden
+    //        ├ [대화 세트 헤더] + [캐러셀: 크랙 추천 / 실속 세트]   → 숨김
+    //        ├ [대화 모드 헤더(+노출 편집)]                        → 숨김
+    //        ├ 래퍼 > 모델 버튼들 (사용자 노출 설정 분)
+    //        ├ [더 많은 대화 모드 헤더]                            → 숨김
+    //        └ 래퍼 > 모델 버튼들 + [답변 길이 및 생각 깊이 설정 행] + [접기/펼치기 버튼]
+    //  방식: React 노드를 옮기거나 감싸지 않고 CSS만 사용.
+    //    스크롤러를 3열 Grid로 만들고, 모델 버튼을 담은 중간 래퍼를 display:contents로
+    //    투명화해 모든 모델 버튼이 같은 그리드의 항목이 되게 함.
+    //    설정 행과 접기/펼치기 버튼은 모델 열 아래 전체 폭 행에 배치.
+    //  접힘 상태(실측): '더 많은 대화 모드' 제목/모델 목록/답변 길이·생각 깊이 설정 행이 DOM에 없고
+    //    스크롤러 맨 아래에 '더 보기' 버튼(div.mt-3.flex.justify-center > button)만 존재.
+    //    → 모달이 열리면 '더 보기'를 대신 눌러 항상 펼친 상태로 만들고, 펼친 뒤의 '접기' 버튼은 숨김.
+    //    (펼침이 실패하면 '더 보기'는 숨기지 않고 그대로 둠 — 사용자가 직접 누를 수 있도록)
+    //  플랫폼 상태가 바뀌면(MutationObserver) 매번 다시 배치하며, 모든 처리는 멱등.
+
+    // 분류표 — 이름(첫 .truncate 텍스트)에 keys 중 하나가 포함되면 해당 열.
+    // 판정 우선순위는 MODEL_LINE_PRIORITY 순서 (이름에 '프로' 등이 섞여도 크랙챗이 먼저 잡히도록 엔트리 우선).
+    // 같은 열 안에서는 keys 순서(계열) → 버전 내림차순으로 정렬, 동점이면 DOM 순서 유지.
+    const MODEL_LINES = [
+        { col: 1, label: '하이엔드', keys: ['페이블', '울트라', '하이퍼'] },
+        { col: 2, label: '스탠다드', keys: ['슈퍼', '프로'] },
+        { col: 3, label: '엔트리',   keys: ['크랙챗', '파워'] },  // 크랙챗/크랙챗 Pro: 가격은 스탠다드급이나 성능은 엔트리 수준
+    ];
+    const MODEL_LINE_PRIORITY = [3, 1, 2];
+    const MODEL_MODAL_BASE_H_PX = 569;                       // 접힘(기본) 최대 높이 — 이 값만 바꾸면 조절됨
+    const MODEL_MODAL_SECTION_TITLES = ['대화 모드', '더 많은 대화 모드'];
+
+    const ckModelName = (btn) => {
+        const el = btn.querySelector('span.truncate');
+        return ((el ? el.textContent : btn.textContent) || '').trim();
+    };
+    const ckModelLine = (name) => {
+        for (const col of MODEL_LINE_PRIORITY) {
+            const line = MODEL_LINES.find(l => l.col === col);
+            if (line.keys.some(k => name.includes(k))) return line;
+        }
+        return null;
+    };
+    const ckModelSortKey = (name, line) => {
+        const fam = line.keys.findIndex(k => name.includes(k));
+        const m = name.match(/(\d+(?:\.\d+)?)/);
+        return [fam < 0 ? 99 : fam, m ? parseFloat(m[1]) : 0];
+    };
+
+    // 스크롤러의 최대 높이(접힘/펼침)와 확장 버튼 방향을 현재 설정에 맞춘다.
+    const ckApplyModelModalHeight = (content, scroll) => {
+        const avail = 'var(--radix-popover-content-available-height, 100dvh)';
+        scroll.style.maxHeight = CFG.modelModalExpanded
+            ? 'min(75dvh, calc(' + avail + ' - 2px))'
+            : 'min(' + MODEL_MODAL_BASE_H_PX + 'px, calc(' + avail + ' - 2px))';
+        const btn = content.querySelector('.ck-model-expand-btn');
+        if (btn) btn.style.transform = CFG.modelModalExpanded ? 'rotate(180deg)' : 'rotate(0deg)';
+    };
+
+    const CK_MODEL_SEL = 'button[aria-current]';
+    const ckIsModelBtn = (b) =>
+        !b.closest('[aria-roledescription="carousel"]') && !!b.querySelector('img[src*="model-icon/"]');
+    // 모델 선택 모달 판별: 캐러셀(대화 세트) 밖에 모델 아이콘을 가진 버튼이 있는 스크롤러
+    const ckFindModelScroll = (content) => Array.from(content.children).find(c =>
+        c.tagName === 'DIV' && Array.from(c.querySelectorAll(CK_MODEL_SEL)).some(ckIsModelBtn));
+
+    // '더 많은 대화 모드'가 접혀 있으면 '더 보기'를 대신 눌러 펼친다. (모달당 최대 3회 시도)
+    // 버튼은 모델 버튼이 아니면서 텍스트가 정확히 '더 보기'인 것만 대상으로 한다.
+    const CK_MORE_RE = /^더\s*보기$/;
+    const ckAutoExpandModels = (content) => {
+        const tries = parseInt(content.dataset.ckAutoExpand || '0', 10);
+        if (tries >= 3) return;
+        const scroll = ckFindModelScroll(content);
+        if (!scroll) return;
+        const moreBtn = Array.from(scroll.querySelectorAll('button')).find(b =>
+            !b.hasAttribute('aria-current') && !b.closest('[aria-roledescription="carousel"]') &&
+            CK_MORE_RE.test((b.textContent || '').trim()));
+        if (!moreBtn) return;
+        content.dataset.ckAutoExpand = String(tries + 1);
+        moreBtn.click();
+    };
+
     const adjustModelModalLayout = () => {
-        const dialogs = document.querySelectorAll('div[role="dialog"]');
+        const MODEL_SEL = CK_MODEL_SEL;
+        const isModelBtn = ckIsModelBtn;
 
-        dialogs.forEach(content => {
-            const container = content.querySelector(':scope > div.flex.flex-col');
-            if (!container) return;
+        document.querySelectorAll('div[role="dialog"]').forEach(content => {
+            // 접혀 있으면 먼저 펼친다 (React가 동기 갱신하므로 아래 탐색은 갱신된 DOM 기준)
+            ckAutoExpandModels(content);
 
-            // 무한 루프를 방지하기 위해 이미 처리된 요소는 건너뜁니다.
-            if (container.dataset.customLayoutApplied) return;
+            const scroll = ckFindModelScroll(content);
+            if (!scroll) return;
+            const models = Array.from(scroll.querySelectorAll(MODEL_SEL)).filter(isModelBtn);
+            if (models.length === 0) return;
+            const modelSet = new Set(models);
 
-            const options = Array.from(container.querySelectorAll(':scope > button'));
-            if (options.length === 0) return;
+            // 1. 바깥 박스: 3열을 수용할 너비
+            content.style.position = 'relative'; // 확장 버튼 절대배치 기준점
+            content.style.width = '850px';
+            content.style.maxWidth = '90vw';
 
-            // 모델 선택 모달인지 판별: 모든 버튼이 모델 아이콘을 갖고 있어야 함
-            const isModelModal = options.every(btn => btn.querySelector('img[src*="model-icon/"]'));
-            if (!isModelModal) return;
+            // 2. 스크롤러를 3열 Grid로
+            scroll.style.display = 'grid';
+            scroll.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+            scroll.style.gap = '8px';
+            scroll.style.padding = '10px 12px 14px';
+            scroll.style.alignItems = 'start';
 
-            // 1. 위치 버그 해결: 최상위 래퍼가 아닌 '내부 컨텐츠'의 너비를 늘립니다.
-            content.style.position = 'relative'; // 확장 버튼 절대배치 기준점 확보
-            content.style.width = '850px'; // 3열을 수용할 충분한 너비
-            content.style.maxWidth = '90vw'; // 화면을 벗어나지 않도록 제한
-
-            // 2. CSS Grid 활성화
-            container.style.display = 'grid';
-            container.style.gridTemplateColumns = 'repeat(3, 1fr)';
-            container.style.gap = '8px';
-            container.style.padding = '10px';
-            container.style.alignItems = 'start';
-
-            // 3. 열 제목(헤더) 추가 함수
-            const addHeader = (text, col) => {
-                const header = document.createElement('div');
-                header.textContent = text;
-                header.style.gridColumn = col;
-                header.style.gridRow = '1'; // 항상 첫 번째 줄에 고정
-                header.style.fontWeight = 'bold';
-                header.style.borderBottom = '1px solid rgba(128, 128, 128, 0.3)';
-                header.style.paddingBottom = '5px';
-                header.style.marginBottom = '5px';
-                header.className = 'custom-grid-header';
-                container.appendChild(header);
-            };
-
-            // 헤더가 중복 생성되지 않도록 검사 후 삽입
-            if (!container.querySelector('.custom-grid-header')) {
-                addHeader('하이엔드', '1');
-                addHeader('스탠다드', '2');
-                addHeader('엔트리', '3');
+            // 3. 열 제목(헤더) — 중복 생성 방지
+            if (!scroll.querySelector(':scope > .custom-grid-header')) {
+                MODEL_LINES.forEach(line => {
+                    const header = document.createElement('div');
+                    header.textContent = line.label;
+                    header.className = 'custom-grid-header';
+                    header.style.gridColumn = String(line.col);
+                    header.style.gridRow = '1';
+                    header.style.fontWeight = 'bold';
+                    header.style.borderBottom = '1px solid rgba(128, 128, 128, 0.3)';
+                    header.style.paddingBottom = '5px';
+                    header.style.marginBottom = '5px';
+                    scroll.appendChild(header);
+                });
             }
 
-            // 4. 모델 텍스트 기반 카테고리 분류 및 배치
-            // 각 열(Column)별로 항목이 들어갈 행(Row) 번호를 추적합니다. (1행은 헤더)
-            let highEndRow = 2, standardRow = 2, entryRow = 2, unclassifiedRow = 2;
-
-            options.forEach(opt => {
-                const text = opt.textContent;
-
-                // 옵션 카드 시각적 개선
-                opt.style.border = '1px solid rgba(128, 128, 128, 0.2)';
-                opt.style.borderRadius = '6px';
-                opt.style.padding = '8px';
-                opt.style.height = 'auto';
-
-                // 키워드에 따라 위치할 열(Column)과 행(Row)을 강제 지정합니다.
-                if (text.includes('페이블') || text.includes('하이퍼') || text.includes('울트라')) {
-                    opt.style.gridColumn = '1';
-                    opt.style.gridRow = highEndRow++;
-                } else if (text.includes('슈퍼') || text.includes('프로')) {
-                    opt.style.gridColumn = '2';
-                    opt.style.gridRow = standardRow++;
-                } else if (text.includes('파워') || text.includes('크랙')) {
-                    opt.style.gridColumn = '3';
-                    opt.style.gridRow = entryRow++;
-                } else {
-                    // 향후 새로운 모델이 추가될 경우 하단 전체를 차지하도록 예외 처리 (오류 방지)
-                    opt.style.gridColumn = '1 / span 3';
-                    opt.style.gridRow = Math.max(highEndRow, standardRow, entryRow) + unclassifiedRow++;
-                }
+            // 4. 모델 분류 및 배치 (열별 정렬 후 1행=헤더, 2행부터 순서대로)
+            const cols = { 1: [], 2: [], 3: [] };
+            const unclassified = [];
+            models.forEach(btn => {
+                const name = ckModelName(btn);
+                const line = ckModelLine(name);
+                if (line) cols[line.col].push({ btn, key: ckModelSortKey(name, line) });
+                else unclassified.push(btn);
+            });
+            let nextRow = 2;
+            [1, 2, 3].forEach(col => {
+                cols[col].sort((a, b) => (a.key[0] - b.key[0]) || (b.key[1] - a.key[1]));
+                cols[col].forEach((e, i) => {
+                    e.btn.style.gridColumn = String(col);
+                    e.btn.style.gridRow = String(2 + i);
+                });
+                nextRow = Math.max(nextRow, 2 + cols[col].length);
+            });
+            // 향후 새 계열이 추가되면 미분류로 하단 전체 폭에 배치 (오류 방지)
+            unclassified.forEach(btn => {
+                btn.style.gridColumn = '1 / -1';
+                btn.style.gridRow = String(nextRow++);
             });
 
-            // 5. 상하 길이 확장 토글 버튼 삽입 (content당 1회만)
+            // 5. 모델 외 요소 정리: 대화 세트/섹션 제목 숨김, 래퍼 투명화, 나머지는 전체 폭 행
+            const hide = (el) => { el.style.display = 'none'; };
+            const hasModel = (el) => Array.from(el.querySelectorAll(MODEL_SEL)).some(b => modelSet.has(b));
+            const isSetsHeader = (el) => !hasModel(el) && (el.textContent || '').trim().startsWith('대화 세트');
+            const isSectionHeader = (el) => {
+                if (hasModel(el)) return false;
+                const p = el.querySelector(':scope > p');
+                return !!p && MODEL_MODAL_SECTION_TITLES.includes((p.textContent || '').trim());
+            };
+            const rest = []; // 설정 행, 접기/펼치기 버튼 등
+            const walk = (parent) => {
+                Array.from(parent.children).forEach(ch => {
+                    if (modelSet.has(ch)) return;
+                    if (ch.classList.contains('custom-grid-header')) return;
+                    if (ch.matches('[aria-roledescription="carousel"]')) { hide(ch); return; }
+                    if (isSetsHeader(ch) || isSectionHeader(ch)) { hide(ch); return; }
+                    if (hasModel(ch)) { ch.style.display = 'contents'; walk(ch); return; }
+                    rest.push(ch);
+                });
+            };
+            walk(scroll);
+            rest.forEach(el => {
+                if (!el.children.length && !(el.textContent || '').trim()) { hide(el); return; } // 빈 div
+                if (/^접기$/.test((el.textContent || '').trim())) { hide(el); return; }          // 펼침 상태의 '접기' 버튼
+                el.style.gridColumn = '1 / -1';
+                el.style.gridRow = String(nextRow++);
+            });
+
+            // 6. 상하 길이 확장 토글 버튼 (content당 1회만 생성)
             if (!content.querySelector('.ck-model-expand-btn')) {
                 const expandBtn = document.createElement('button');
                 expandBtn.type = 'button';
@@ -288,42 +374,20 @@
                     'cursor:pointer', 'transition:transform .2s',
                 ].join(';');
                 expandBtn.innerHTML = '<svg fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" style="width:16px;height:16px;pointer-events:none;"><path clip-rule="evenodd" fill-rule="evenodd" d="m5.645 9.566 1.13-1.132L12 13.66l5.224-5.225 1.132 1.132L12 15.92z"></path></svg>';
-
-                // 접힘(기본) 상태 높이를 인라인으로 명시.
-                // 플랫폼이 h-[min(569px,...)] 클래스를 없애고 max-h-[min(20rem,...)](sm 이상 약 320px,
-                // 미만 약 240px) 상한만 남겨서, 클래스에 맡기면 첫 오픈 시 그 상한에서 잘렸음.
-                // (기존 코드는 maxheight 오타로 펼침 때 넣은 max-height:75dvh가 접어도 남아,
-                //  펼쳤다 접은 뒤에만 우연히 상한이 풀려 정상 높이로 보였음)
-                // 값을 바꾸고 싶으면 아래 상수만 수정.
-                const MODEL_MODAL_BASE_H = 'min(569px, var(--radix-popover-content-available-height, 90dvh))';
-                const applyExpandState = () => {
-                    if (CFG.modelModalExpanded) {
-                        content.style.height = '75dvh';
-                        content.style.maxHeight = '75dvh';
-                        expandBtn.style.transform = 'rotate(180deg)';
-                    } else {
-                        content.style.height = MODEL_MODAL_BASE_H;
-                        content.style.maxHeight = 'none'; // 플랫폼 max-h 클래스 상한 해제
-                        expandBtn.style.transform = 'rotate(0deg)';
-                    }
-                };
-                applyExpandState();
-
                 expandBtn.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
                     CFG.modelModalExpanded = !CFG.modelModalExpanded;
                     save();
-                    applyExpandState();
+                    const sc = Array.from(content.children).find(c => c.tagName === 'DIV' && c.style.display === 'grid');
+                    if (sc) ckApplyModelModalHeight(content, sc);
                 });
-
                 content.appendChild(expandBtn);
             }
-
-            // 처리가 완료되었음을 표시
-            container.dataset.customLayoutApplied = 'true';
+            ckApplyModelModalHeight(content, scroll);
         });
     };
+
 
     // DOM의 변화를 감시하다가 모달이 팝업되면 즉시 재배치 함수를 실행합니다.
     // (스크립트 로드 시 단 1회만 생성/구독됨)
