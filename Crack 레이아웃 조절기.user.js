@@ -197,7 +197,8 @@
     //  방식: React 노드를 옮기거나 감싸지 않고 CSS만 사용.
     //    스크롤러를 3열 Grid로 만들고, 모델 버튼을 담은 중간 래퍼를 display:contents로
     //    투명화해 모든 모델 버튼이 같은 그리드의 항목이 되게 함.
-    //    설정 행과 접기/펼치기 버튼은 모델 열 아래 전체 폭 행에 배치.
+    //    '답변 길이 및 생각 깊이 설정' 행(사이드바 메뉴의 같은 설정 모달을 여는 중복 경로)과
+    //    '접기' 버튼은 숨김. 그 밖의 모델 외 요소는 모델 열 아래 전체 폭 행에 배치.
     //  접힘 상태(실측): '더 많은 대화 모드' 제목/모델 목록/답변 길이·생각 깊이 설정 행이 DOM에 없고
     //    스크롤러 맨 아래에 '더 보기' 버튼(div.mt-3.flex.justify-center > button)만 존재.
     //    → 모달이 열리면 '더 보기'를 대신 눌러 항상 펼친 상태로 만들고, 펼친 뒤의 '접기' 버튼은 숨김.
@@ -215,6 +216,8 @@
     const MODEL_LINE_PRIORITY = [3, 1, 2];
     const MODEL_MODAL_BASE_H_PX = 569;                       // 접힘(기본) 최대 높이 — 이 값만 바꾸면 조절됨
     const MODEL_MODAL_SECTION_TITLES = ['대화 모드', '더 많은 대화 모드'];
+    // 숨길 행: 텍스트가 이 문자열로 시작하는 모델 외 요소 (다시 보이게 하려면 배열을 비우면 됨)
+    const MODEL_MODAL_HIDE_TITLES = ['답변 길이 및 생각 깊이 설정'];
 
     const ckModelName = (btn) => {
         const el = btn.querySelector('span.truncate');
@@ -341,7 +344,7 @@
                 const p = el.querySelector(':scope > p');
                 return !!p && MODEL_MODAL_SECTION_TITLES.includes((p.textContent || '').trim());
             };
-            const rest = []; // 설정 행, 접기/펼치기 버튼 등
+            const rest = []; // 모델 외 나머지 요소(접기 버튼, 설정 행 등) — 숨김 대상이 아니면 전체 폭 행으로 배치
             const walk = (parent) => {
                 Array.from(parent.children).forEach(ch => {
                     if (modelSet.has(ch)) return;
@@ -356,6 +359,8 @@
             rest.forEach(el => {
                 if (!el.children.length && !(el.textContent || '').trim()) { hide(el); return; } // 빈 div
                 if (/^접기$/.test((el.textContent || '').trim())) { hide(el); return; }          // 펼침 상태의 '접기' 버튼
+                const txt = (el.textContent || '').trim();
+                if (MODEL_MODAL_HIDE_TITLES.some(t => txt.startsWith(t))) { hide(el); return; }   // 중복 경로 행
                 el.style.gridColumn = '1 / -1';
                 el.style.gridRow = String(nextRow++);
             });
